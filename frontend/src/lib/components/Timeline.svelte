@@ -201,24 +201,38 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 	VOLUME
 </text>
 				<!-- Words Lane rendering -->
-				{#each reference.words as word, i}
-					{@const x = timeToX(word.start)}
-					{@const isActive = currentTime >= word.start && currentTime <= word.end}
-					<g class="word-group" opacity={isActive ? 1 : 0.6}>
-						{#if isActive}
-							<rect x={x - 4} y={CONFIG.WORD_Y_OFFSET + wordLanes[i] * CONFIG.LANE_HEIGHT} width={(word.end - word.start) * CONFIG.PX_PER_SEC + 8} height="16" fill={CONFIG.PITCH.color} opacity="0.2" rx="4" />
-						{/if}
-						<text 
-							x={x} 
-							y={CONFIG.WORD_Y_OFFSET + 12 + wordLanes[i] * CONFIG.LANE_HEIGHT} 
-							fill={isActive ? CONFIG.PITCH.color : '#eee'} 
-							font-size="12"
-							font-weight={isActive ? "bold" : "normal"}
-						>
-							{word.word}
-						</text>
-					</g>
-				{/each}
+        {#each reference.words as word, i}
+        	{@const x = timeToX(word.start)}
+        	{@const width = (word.end - word.start) * CONFIG.PX_PER_SEC + 8}
+        	{@const endX = x + width}
+        	{@const isActive = currentTime >= word.start && currentTime <= word.end}
+        
+        	<g class="word-group" opacity={isActive ? 1 : 0.6}>
+        		{#if isActive}
+        			<rect
+        				x={x - 4}
+        				y={CONFIG.WORD_Y_OFFSET + wordLanes[i] * CONFIG.LANE_HEIGHT}
+        				width={width}
+        				height="16"
+        				fill={CONFIG.PITCH.color}
+        				opacity="0.2"
+        				rx="4"
+        			/>
+        		{/if}
+        
+        		<text
+        			x={endX - 6}
+        			y={CONFIG.WORD_Y_OFFSET + 12 + wordLanes[i] * CONFIG.LANE_HEIGHT}
+        			fill={isActive ? CONFIG.PITCH.color : '#eee'}
+        			font-size="12"
+        			font-weight={isActive ? 'bold' : 'normal'}
+        			text-anchor="end"
+        			dominant-baseline="middle"
+        		>
+        			{word.word}
+        		</text>
+        	</g>
+        {/each}
 
 				<!-- Master Pitch Line -->
 				<polyline 
