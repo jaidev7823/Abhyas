@@ -42,8 +42,8 @@
 		COMP: { gap: 20, height: 200, pitchColor: '#ffb74d', volColor: '#ba68c8' }
 	};
 
-	let containerEl: HTMLDivElement | undefined = $state();
-	let containerWidth = $state(0);
+let containerEl = $state<HTMLDivElement | undefined>(undefined);
+		let containerWidth = $state(0);
 	let comparisonMode: 'stacked' | 'overlap' = $state('stacked');
 
 	// --- Derived Calculations ---
@@ -148,8 +148,10 @@
 				const rect = e.currentTarget.getBoundingClientRect();
 				onSeek(((e.clientX - rect.left) / rect.width) * reference.duration);
 			}}>
-			<div class="scrubber-fill" style="width: {(currentTime / reference.duration) * 100}%"></div>
-		</div>
+<div
+	class="scrubber-fill"
+	style={`width: ${(currentTime / reference.duration) * 100}%`}
+/>		</div>
 
 		<div class="audio-controls">
 			<button class="icon-btn" onclick={onToggleMute}>
@@ -167,8 +169,10 @@
 	</header>
 
 	<div class="scroll-container" bind:this={containerEl}>
-		<div class="canvas-wrapper" style="width: {svgWidth}px; height: {svgHeight}px;">
-			<svg {viewBox} width={svgWidth} height={svgHeight} onclick={handleSvgClick} class="timeline-svg">
+<div
+	class="canvas-wrapper"
+	style={`width: ${svgWidth}px; height: ${svgHeight}px;`}
+>			<svg viewBox={viewBox} width={svgWidth} height={svgHeight} onclick={handleSvgClick} class="timeline-svg">
 				<!-- Background -->
 				<rect width={svgWidth} height={svgHeight} fill="#0f0f0f" />
 
@@ -179,7 +183,23 @@
 				<!-- Y-Axis Guides -->
 				{@render axisLabels(CONFIG.PITCH.top, CONFIG.PITCH.bottom, maxPitch, CONFIG.PITCH.color, (v: number) => v.toFixed(0))}
 				{@render axisLabels(CONFIG.VOL.top, CONFIG.VOL.bottom, maxRms, CONFIG.VOL.color, (v: number) => v.toFixed(2))}
-
+<!-- Section Labels -->
+<text
+	transform={`translate(30 ${CONFIG.PITCH.bottom}) rotate(-90)`}
+	fill={CONFIG.PITCH.color}
+	font-size="10"
+	font-weight="bold"
+>
+	PITCH
+</text>
+<text
+	transform={`translate(30 ${CONFIG.VOL.bottom}) rotate(-90)`}
+	fill={CONFIG.VOL.color}
+	font-size="10"
+	font-weight="bold"
+>
+	VOLUME
+</text>
 				<!-- Words Lane rendering -->
 				{#each reference.words as word, i}
 					{@const x = timeToX(word.start)}
@@ -222,7 +242,7 @@
 					{:else}
 						<!-- Stacked Mode Offset Drawing -->
 						{@const offset = CONFIG.MASTER_HEIGHT + CONFIG.COMP.gap}
-						<g transform="translate(0, {offset})">
+						<g transform={`translate(0, ${offset})`}>	
 							<text x="10" y="20" fill={CONFIG.COMP.pitchColor} font-size="10" font-weight="bold">ATTEMPT</text>
 							<polyline 
 								points={generatePoints(comparisonReference.times, comparisonReference.pitch, maxPitch, 20, 100)} 
