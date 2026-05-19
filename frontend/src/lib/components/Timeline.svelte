@@ -247,28 +247,48 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 				{/if}
 
 				<!-- Comparison Logic -->
-				{#if comparisonReference}
-					{#if comparisonMode === 'overlap'}
-						<polyline 
-							points={generatePoints(comparisonReference.times, comparisonReference.pitch, maxPitch, CONFIG.PITCH.top, CONFIG.PITCH.bottom)} 
-							fill="none" stroke={CONFIG.COMP.pitchColor} stroke-width="2" stroke-dasharray="4 2"
-						/>
-					{:else}
-						<!-- Stacked Mode Offset Drawing -->
-						{@const offset = CONFIG.MASTER_HEIGHT + CONFIG.COMP.gap}
-						<g transform={`translate(0, ${offset})`}>	
-							<text x="10" y="20" fill={CONFIG.COMP.pitchColor} font-size="10" font-weight="bold">ATTEMPT</text>
-							<polyline 
-								points={generatePoints(comparisonReference.times, comparisonReference.pitch, maxPitch, 20, 100)} 
-								fill="none" stroke={CONFIG.COMP.pitchColor} stroke-width="2"
-							/>
-							<polyline 
-								points={generatePoints(comparisonReference.times, comparisonReference.rms, maxRms, 110, 180)} 
-								fill="none" stroke={CONFIG.COMP.volColor} stroke-width="1.5"
-							/>
-						</g>
-					{/if}
-				{/if}
+{#if comparisonMode === 'overlap'}
+	<!-- Student Pitch -->
+	<polyline 
+		points={generatePoints(
+			comparisonReference.times,
+			comparisonReference.pitch,
+			maxPitch,
+			CONFIG.PITCH.top,
+			CONFIG.PITCH.bottom
+		)} 
+		fill="none"
+		stroke={CONFIG.COMP.pitchColor}
+		stroke-width="2"
+		stroke-dasharray="4 2"
+	/>
+
+	<!-- Student Volume -->
+	{@const compVolPts = generatePoints(
+		comparisonReference.times,
+		comparisonReference.rms,
+		maxRms,
+		CONFIG.VOL.top,
+		CONFIG.VOL.bottom
+	)}
+
+	{#if compVolPts}
+		<path
+			d="M {CONFIG.LEFT_MARGIN} {CONFIG.VOL.bottom} L {compVolPts} L {timeToX(comparisonReference.duration)} {CONFIG.VOL.bottom} Z"
+			fill={CONFIG.COMP.volColor}
+			opacity="0.08"
+		/>
+
+		<polyline
+			points={compVolPts}
+			fill="none"
+			stroke={CONFIG.COMP.volColor}
+			stroke-width="1.5"
+			stroke-dasharray="4 2"
+			opacity="0.9"
+		/>
+	{/if}
+{/if}
 
 				<!-- Playhead Cursor -->
 				<g class="cursor">
