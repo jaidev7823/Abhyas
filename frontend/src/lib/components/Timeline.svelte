@@ -246,48 +246,107 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 					<polyline points={volPts} fill="none" stroke={CONFIG.VOL.color} stroke-width="1.5" opacity="0.7" />
 				{/if}
 
-				<!-- Comparison Logic -->
-{#if comparisonMode === 'overlap'}
-	<!-- Student Pitch -->
-	<polyline 
-		points={generatePoints(
-			comparisonReference.times,
-			comparisonReference.pitch,
-			maxPitch,
-			CONFIG.PITCH.top,
-			CONFIG.PITCH.bottom
-		)} 
-		fill="none"
-		stroke={CONFIG.COMP.pitchColor}
-		stroke-width="2"
-		stroke-dasharray="4 2"
-	/>
+<!-- Comparison Logic -->
+{#if comparisonReference}
 
-	<!-- Student Volume -->
-	{@const compVolPts = generatePoints(
-		comparisonReference.times,
-		comparisonReference.rms,
-		maxRms,
-		CONFIG.VOL.top,
-		CONFIG.VOL.bottom
-	)}
+	<!-- OVERLAY MODE -->
+	{#if comparisonMode === 'overlap'}
 
-	{#if compVolPts}
-		<path
-			d="M {CONFIG.LEFT_MARGIN} {CONFIG.VOL.bottom} L {compVolPts} L {timeToX(comparisonReference.duration)} {CONFIG.VOL.bottom} Z"
-			fill={CONFIG.COMP.volColor}
-			opacity="0.08"
-		/>
-
-		<polyline
-			points={compVolPts}
+		<!-- Comparison Pitch -->
+		<polyline 
+			points={generatePoints(
+				comparisonReference.times,
+				comparisonReference.pitch,
+				maxPitch,
+				CONFIG.PITCH.top,
+				CONFIG.PITCH.bottom
+			)} 
 			fill="none"
-			stroke={CONFIG.COMP.volColor}
-			stroke-width="1.5"
+			stroke={CONFIG.COMP.pitchColor}
+			stroke-width="2"
 			stroke-dasharray="4 2"
-			opacity="0.9"
+			opacity="0.95"
 		/>
+
+		<!-- Comparison Volume -->
+		{@const overlapVolPts = generatePoints(
+			comparisonReference.times,
+			comparisonReference.rms,
+			maxRms,
+			CONFIG.VOL.top,
+			CONFIG.VOL.bottom
+		)}
+
+		{#if overlapVolPts}
+			<!-- Filled Area -->
+			<path
+				d={`M ${CONFIG.LEFT_MARGIN} ${CONFIG.VOL.bottom} 
+					L ${overlapVolPts} 
+					L ${timeToX(comparisonReference.duration)} ${CONFIG.VOL.bottom} Z`}
+				fill={CONFIG.COMP.volColor}
+				opacity="0.08"
+			/>
+
+			<!-- Volume Line -->
+			<polyline
+				points={overlapVolPts}
+				fill="none"
+				stroke={CONFIG.COMP.volColor}
+				stroke-width="1.5"
+				stroke-dasharray="4 2"
+				opacity="0.95"
+			/>
+		{/if}
+
+	{:else}
+
+		<!-- STACKED MODE -->
+		{@const offset = CONFIG.MASTER_HEIGHT + CONFIG.COMP.gap}
+
+		<g transform={`translate(0, ${offset})`}>
+			
+			<text
+				x="10"
+				y="20"
+				fill={CONFIG.COMP.pitchColor}
+				font-size="10"
+				font-weight="bold"
+			>
+				ATTEMPT
+			</text>
+
+			<!-- Pitch -->
+			<polyline 
+				points={generatePoints(
+					comparisonReference.times,
+					comparisonReference.pitch,
+					maxPitch,
+					20,
+					100
+				)} 
+				fill="none"
+				stroke={CONFIG.COMP.pitchColor}
+				stroke-width="2"
+			/>
+
+			<!-- Volume -->
+			<polyline 
+				points={generatePoints(
+					comparisonReference.times,
+					comparisonReference.rms,
+					maxRms,
+					110,
+					180
+				)} 
+				fill="none"
+				stroke={CONFIG.COMP.volColor}
+				stroke-width="1.5"
+			/>
+
+		</g>
+
 	{/if}
+
 {/if}
 
 				<!-- Playhead Cursor -->
