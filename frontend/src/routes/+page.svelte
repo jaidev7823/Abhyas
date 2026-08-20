@@ -36,6 +36,15 @@
 	let dubVideoEl = $state<HTMLVideoElement | null>(null);
 	let dubAudioEl = $state<HTMLAudioElement | null>(null);
 	let dubSyncId = $state(0);
+	let dubPlaying = $state(false);
+	let comparisonVideoEl = $state<HTMLVideoElement | null>(null);
+	let comparisonMasterEl = $state<HTMLAudioElement | null>(null);
+	let comparisonAttemptEl = $state<HTMLAudioElement | null>(null);
+	let comparisonSyncId = $state(0);
+	let comparisonCurrentTime = $state(0);
+	let comparisonPlaying = $state(false);
+	let attemptVolume = $state(0.9);
+	let attemptMuted = $state(false);
 
 	let sentences = $derived(reference?.sentences ?? []);
 	let selectedSentences = $derived.by(() => {
@@ -113,6 +122,7 @@
 	}
 
 	function clearAttempt() {
+		stopComparison();
 		recordedBlob = null;
 		if (recordedUrl) URL.revokeObjectURL(recordedUrl);
 		recordedUrl = null;
@@ -176,14 +186,32 @@
 			dubAudioEl.pause();
 			dubAudioEl.src = '';
 		}
+		if (comparisonVideoEl) {
+			comparisonVideoEl.pause();
+			comparisonVideoEl.src = '';
+		}
+		if (comparisonMasterEl) {
+			comparisonMasterEl.pause();
+			comparisonMasterEl.src = '';
+		}
+		if (comparisonAttemptEl) {
+			comparisonAttemptEl.pause();
+			comparisonAttemptEl.src = '';
+		}
 		if (rafId) cancelAnimationFrame(rafId);
 		if (dubSyncId) { cancelAnimationFrame(dubSyncId); dubSyncId = 0; }
+		if (comparisonSyncId) { cancelAnimationFrame(comparisonSyncId); comparisonSyncId = 0; }
 		audioEl = null;
 		videoEl = null;
 		dubVideoEl = null;
 		dubAudioEl = null;
+		comparisonVideoEl = null;
+		comparisonMasterEl = null;
+		comparisonAttemptEl = null;
 		isPlaying = false;
+		comparisonPlaying = false;
 		currentTime = 0;
+		comparisonCurrentTime = 0;
 	}
 
 	function setupAudio(url: string) {
@@ -281,32 +309,60 @@
 		if (recordingSyncId) { cancelAnimationFrame(recordingSyncId); recordingSyncId = 0; }
 	}
 
-	function startDubPreview() {
+	function getDubDuration() {
+		const fallback = activeReference?.duration ?? 0;
+		const audioDuration = dubAudioEl?.duration;
+		return Math.max(0, Math.min(fallback, Number.isFinite(audioDuration ?? NaN) ? audioDuration! : fallback));
+	}
+
+	function setDubPreviewTime(t: number) {
 		if (!dubVideoEl || !dubAudioEl) return;
-		dubVideoEl.currentTime = 0;
-		dubAudioEl.currentTime = 0;
+		const duration = getDubDuration();
+		const nextTime = Math.max(0, Math.min(duration, t));
+		dubAudioEl.currentTime = nextTime;
+		dubVideoEl.currentTime = practiceRange.start + nextTime;
+	}
+
+	function startDubPreview(fromStart = false) {
+		if (!dubVideoEl || !dubAudioEl) return;
+		if (dubPlaying && !dubVideoEl.paused) return;
+		const duration = getDubDuration();
+		const existingTime = Math.max(0, dubAudioEl.currentTime || (dubVideoEl.currentTime - practiceRange.start));
+		const startTime = fromStart || existingTime >= duration ? 0 : existingTime;
+		setDubPreviewTime(startTime);
 		dubVideoEl.play();
 		dubAudioEl.play();
 		if (dubSyncId) cancelAnimationFrame(dubSyncId);
 		function tick() {
 			if (dubVideoEl && dubAudioEl && !dubVideoEl.paused) {
-				if (Math.abs(dubVideoEl.currentTime - dubAudioEl.currentTime) > 0.15) {
-					dubAudioEl.currentTime = dubVideoEl.currentTime;
+				const attemptTime = Math.max(0, dubAudioEl.currentTime);
+				const attemptDuration = getDubDuration();
+				if (attemptTime >= attemptDuration) {
+					stopDubPreview();
+					setDubPreviewTime(attemptDuration);
+					return;
+				}
+				const videoTime = practiceRange.start + attemptTime;
+				if (Math.abs(videoTime - dubVideoEl.currentTime) > 0.12) {
+					dubVideoEl.currentTime = videoTime;
 				}
 				dubSyncId = requestAnimationFrame(tick);
 			}
 		}
 		dubSyncId = requestAnimationFrame(tick);
+		dubPlaying = true;
 	}
 	function stopDubPreview() {
 		if (dubSyncId) { cancelAnimationFrame(dubSyncId); dubSyncId = 0; }
 		if (dubVideoEl) dubVideoEl.pause();
 		if (dubAudioEl) dubAudioEl.pause();
+		dubPlaying = false;
 	}
 
 	function toggleMasterMute() {
 		masterMuted = !masterMuted;
 		if (audioEl) audioEl.muted = masterMuted;
+		if (comparisonMasterEl) comparisonMasterEl.muted = masterMuted;
 	}
 
 	function setMasterVolume(value: number) {
@@ -318,6 +374,109 @@
 				audioEl.muted = false;
 			}
 		}
+		if (comparisonMasterEl) {
+			comparisonMasterEl.volume = masterVolume;
+			comparisonMasterEl.muted = masterMuted;
+		}
+	}
+
+	function setAttemptVolume(value: number) {
+		attemptVolume = Math.max(0, Math.min(1, value));
+		if (comparisonAttemptEl) {
+			comparisonAttemptEl.volume = attemptVolume;
+			if (attemptVolume > 0 && attemptMuted) {
+				attemptMuted = false;
+				comparisonAttemptEl.muted = false;
+			}
+		}
+	}
+
+	function toggleAttemptMute() {
+		attemptMuted = !attemptMuted;
+		if (comparisonAttemptEl) comparisonAttemptEl.muted = attemptMuted;
+	}
+
+	function setComparisonTime(t: number) {
+		const duration = getComparisonDuration();
+		const nextTime = Math.max(0, Math.min(duration, t));
+		comparisonCurrentTime = nextTime;
+		if (comparisonVideoEl) comparisonVideoEl.currentTime = practiceRange.start + nextTime;
+		if (comparisonMasterEl) comparisonMasterEl.currentTime = practiceRange.start + nextTime;
+		if (comparisonAttemptEl) comparisonAttemptEl.currentTime = nextTime;
+	}
+
+	function getComparisonDuration() {
+		const referenceDuration = activeReference?.duration ?? 0;
+		const attemptDuration = comparisonAttemptEl?.duration;
+		return Math.max(
+			0,
+			Math.min(referenceDuration, Number.isFinite(attemptDuration ?? NaN) ? attemptDuration! : referenceDuration)
+		);
+	}
+
+	function startComparisonSync() {
+		if (comparisonSyncId) cancelAnimationFrame(comparisonSyncId);
+		function tick() {
+			const duration = getComparisonDuration();
+			const sourceTime = comparisonAttemptEl
+				? comparisonAttemptEl.currentTime
+				: comparisonVideoEl
+					? comparisonVideoEl.currentTime - practiceRange.start
+					: (comparisonMasterEl?.currentTime ?? practiceRange.start) - practiceRange.start;
+			const t = Math.max(0, Math.min(duration, sourceTime));
+			comparisonCurrentTime = t;
+
+			if (comparisonMasterEl && Math.abs(comparisonMasterEl.currentTime - (practiceRange.start + t)) > 0.12) {
+				comparisonMasterEl.currentTime = practiceRange.start + t;
+			}
+			if (comparisonAttemptEl && Math.abs(comparisonAttemptEl.currentTime - t) > 0.12) {
+				comparisonAttemptEl.currentTime = t;
+			}
+			if (comparisonVideoEl && Math.abs(comparisonVideoEl.currentTime - (practiceRange.start + t)) > 0.12) {
+				comparisonVideoEl.currentTime = practiceRange.start + t;
+			}
+
+			if (t >= duration) {
+				stopComparison();
+				comparisonCurrentTime = duration;
+				return;
+			}
+
+			if (comparisonPlaying) comparisonSyncId = requestAnimationFrame(tick);
+		}
+		comparisonSyncId = requestAnimationFrame(tick);
+	}
+
+	async function playComparison() {
+		if (!recordedUrl || !masterUrl || !activeReference) return;
+		pause();
+		stopDubPreview();
+		const duration = getComparisonDuration();
+		if (comparisonCurrentTime >= duration) comparisonCurrentTime = 0;
+		setComparisonTime(comparisonCurrentTime);
+		if (comparisonMasterEl) {
+			comparisonMasterEl.volume = masterVolume;
+			comparisonMasterEl.muted = masterMuted;
+		}
+		if (comparisonAttemptEl) {
+			comparisonAttemptEl.volume = attemptVolume;
+			comparisonAttemptEl.muted = attemptMuted;
+		}
+		comparisonPlaying = true;
+		await Promise.all([
+			comparisonVideoEl?.play().catch(() => undefined),
+			comparisonMasterEl?.play().catch(() => undefined),
+			comparisonAttemptEl?.play().catch(() => undefined),
+		]);
+		startComparisonSync();
+	}
+
+	function stopComparison() {
+		if (comparisonSyncId) { cancelAnimationFrame(comparisonSyncId); comparisonSyncId = 0; }
+		if (comparisonVideoEl) comparisonVideoEl.pause();
+		if (comparisonMasterEl) comparisonMasterEl.pause();
+		if (comparisonAttemptEl) comparisonAttemptEl.pause();
+		comparisonPlaying = false;
 	}
 
 	async function analyze() {
@@ -415,14 +574,14 @@ async function startRecording() {
 			mediaRecorder = recorder;
 			isRecording = true;
 			seek(0);
+			recorder.start();
 			await play();
 			if (videoEl) {
-				videoEl.currentTime = 0;
+				videoEl.currentTime = practiceRange.start;
 				videoEl.muted = true;
 				await videoEl.play().catch(() => {});
 				startRecordingSync();
 			}
-			recorder.start();
       recordingStopTimer = window.setTimeout(() => {
       	if (
       		activeRecorder.state === 'recording' &&
@@ -474,6 +633,7 @@ async function startRecording() {
 				pacing: data.pacing,
 			};
 			attemptReference = data.attempt ?? null;
+			comparisonCurrentTime = 0;
 			step = 'done';
 		} catch (e: any) {
 			error = e?.response?.data?.detail || e?.message || 'Comparison failed';
@@ -489,6 +649,7 @@ async function startRecording() {
 		if (recordedUrl) URL.revokeObjectURL(recordedUrl);
 		if (previewRecordedUrl) URL.revokeObjectURL(previewRecordedUrl);
 		stopDubPreview();
+		stopComparison();
 		stopRecordingSync();
 		cleanupAudio();
 		masterFile = null;
@@ -674,19 +835,21 @@ async function startRecording() {
 									class="dub-preview-video"
 									src={videoUrl}
 									playsinline
+									controls
 									muted
 									bind:this={dubVideoEl}
 									onplay={() => {
 										if (dubAudioEl) {
-											dubAudioEl.currentTime = dubVideoEl?.currentTime ?? 0;
+											dubAudioEl.currentTime = Math.max(0, (dubVideoEl?.currentTime ?? practiceRange.start) - practiceRange.start);
 											dubAudioEl.play();
 											startDubPreview();
 										}
 									}}
 									onpause={() => stopDubPreview()}
+									onended={() => stopDubPreview()}
 									onseeked={() => {
 										if (dubAudioEl && dubVideoEl) {
-											dubAudioEl.currentTime = dubVideoEl.currentTime;
+											dubAudioEl.currentTime = Math.max(0, dubVideoEl.currentTime - practiceRange.start);
 										}
 									}}
 								></video>
@@ -695,8 +858,27 @@ async function startRecording() {
 								</div>
 							</div>
 						{/if}
-            <audio controls src={recordedUrl} class="audio-player" bind:this={dubAudioEl}></audio>
+            <audio
+							controls
+							src={recordedUrl}
+							class="audio-player"
+							bind:this={dubAudioEl}
+							onplay={() => {
+								if (isVideo && videoUrl) startDubPreview();
+							}}
+							onpause={() => {
+								if (isVideo && videoUrl) stopDubPreview();
+							}}
+							onseeked={() => {
+								if (isVideo && videoUrl) setDubPreviewTime(dubAudioEl?.currentTime ?? 0);
+							}}
+						></audio>
 						<div class="compare-row">
+							{#if isVideo && videoUrl}
+								<button class="btn btn-secondary" onclick={dubPlaying ? stopDubPreview : () => startDubPreview()}>
+									{dubPlaying ? 'Pause Dub Preview' : 'Play Dub Preview'}
+								</button>
+							{/if}
 							<button class="btn btn-primary" onclick={compare} disabled={loading}>
 								{#if loading}
                   <span class="spinner"></span>
@@ -707,6 +889,7 @@ async function startRecording() {
 							</button>
 							<button class="btn btn-secondary" onclick={() => {
 								stopDubPreview();
+								stopComparison();
 								recordedBlob = null;
 								if (recordedUrl) URL.revokeObjectURL(recordedUrl);
 								recordedUrl = null;
@@ -721,18 +904,75 @@ async function startRecording() {
 		{/if}
 
 		<!-- Step 4: Score -->
-		<!-- {#if score} -->
-		<!-- 	<section class="section"> -->
-		<!-- 		<h2 class="section-label"> -->
-		<!-- 			<span class="step-num">4</span> -->
-		<!-- 			Results -->
-		<!-- 		</h2> -->
-		<!-- 		<ScoreCard {score} /> -->
-		<!-- 		<div class="reset-row"> -->
-		<!-- 			<button class="btn btn-secondary" onclick={resetAll}>Start Over</button> -->
-		<!-- 		</div> -->
-		<!-- 	</section> -->
-		<!-- {/if} -->
+		{#if score && recordedUrl && activeReference}
+			<section class="section">
+				<h2 class="section-label">
+					<span class="step-num">4</span>
+					Compare Playback
+				</h2>
+				<div class="comparison-player">
+					{#if isVideo && videoUrl}
+						<video
+							class="comparison-video"
+							src={videoUrl}
+							playsinline
+							muted
+							bind:this={comparisonVideoEl}
+							onseeked={() => setComparisonTime(Math.max(0, (comparisonVideoEl?.currentTime ?? practiceRange.start) - practiceRange.start))}
+						></video>
+					{:else}
+						<div class="comparison-audio-only">
+							<span>Audio comparison</span>
+						</div>
+					{/if}
+
+					<audio src={masterUrl ?? ''} bind:this={comparisonMasterEl}></audio>
+					<audio src={recordedUrl} bind:this={comparisonAttemptEl}></audio>
+
+					<div class="comparison-controls">
+						<button class="btn btn-primary" onclick={comparisonPlaying ? stopComparison : playComparison}>
+							{comparisonPlaying ? 'Pause' : 'Play Comparison'}
+						</button>
+						<input
+							class="comparison-scrubber"
+							type="range"
+							min="0"
+							max={getComparisonDuration()}
+							step="0.05"
+							value={comparisonCurrentTime}
+							oninput={(e) => setComparisonTime(Number((e.currentTarget as HTMLInputElement).value))}
+						/>
+						<span class="comparison-time">
+							{comparisonCurrentTime.toFixed(1)}s / {getComparisonDuration().toFixed(1)}s
+						</span>
+					</div>
+
+					<div class="track-mixer">
+						<div class="track-control master-track">
+							<div class="track-label">
+								<span class="track-dot"></span>
+								<span>Master</span>
+							</div>
+							<button class="mini-btn" onclick={toggleMasterMute}>{masterMuted ? 'Unmute' : 'Mute'}</button>
+							<input type="range" min="0" max="1" step="0.05" value={masterVolume} oninput={(e) => setMasterVolume(Number((e.currentTarget as HTMLInputElement).value))} />
+						</div>
+						<div class="track-control attempt-track">
+							<div class="track-label">
+								<span class="track-dot"></span>
+								<span>Your voice</span>
+							</div>
+							<button class="mini-btn" onclick={toggleAttemptMute}>{attemptMuted ? 'Unmute' : 'Mute'}</button>
+							<input type="range" min="0" max="1" step="0.05" value={attemptVolume} oninput={(e) => setAttemptVolume(Number((e.currentTarget as HTMLInputElement).value))} />
+						</div>
+					</div>
+				</div>
+
+				<ScoreCard {score} />
+				<div class="reset-row">
+					<button class="btn btn-secondary" onclick={resetAll}>Start Over</button>
+				</div>
+			</section>
+		{/if}
 	</main>
 </div>
 
@@ -1116,5 +1356,137 @@ async function startRecording() {
 		font-weight: 600;
 		text-transform: uppercase;
 		letter-spacing: 0.5px;
+	}
+
+	.comparison-player {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		margin-bottom: 18px;
+		padding: 14px;
+		background: #111;
+		border: 1px solid #2d2d2d;
+		border-radius: 8px;
+	}
+
+	.comparison-video,
+	.comparison-audio-only {
+		width: 100%;
+		max-height: 420px;
+		border-radius: 8px;
+		background: #000;
+		border: 1px solid #333;
+	}
+
+	.comparison-video {
+		display: block;
+		object-fit: contain;
+	}
+
+	.comparison-audio-only {
+		min-height: 120px;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: #888;
+		font-size: 13px;
+		text-transform: uppercase;
+		letter-spacing: 0.5px;
+	}
+
+	.comparison-controls {
+		display: grid;
+		grid-template-columns: auto minmax(120px, 1fr) auto;
+		gap: 12px;
+		align-items: center;
+	}
+
+	.comparison-scrubber {
+		width: 100%;
+		accent-color: #4fc3f7;
+	}
+
+	.comparison-time {
+		color: #888;
+		font-size: 12px;
+		font-family: monospace;
+		white-space: nowrap;
+	}
+
+	.track-mixer {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: 12px;
+	}
+
+	.track-control {
+		display: grid;
+		grid-template-columns: minmax(92px, auto) auto minmax(110px, 1fr);
+		gap: 10px;
+		align-items: center;
+		padding: 10px 12px;
+		background: #191919;
+		border: 1px solid #303030;
+		border-radius: 8px;
+	}
+
+	.track-label {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		color: #ddd;
+		font-size: 13px;
+		font-weight: 600;
+	}
+
+	.track-dot {
+		width: 9px;
+		height: 9px;
+		border-radius: 50%;
+		background: #4fc3f7;
+	}
+
+	.attempt-track .track-dot {
+		background: #ffb74d;
+	}
+
+	.track-control input {
+		width: 100%;
+		accent-color: #4fc3f7;
+	}
+
+	.attempt-track input {
+		accent-color: #ffb74d;
+	}
+
+	.mini-btn {
+		height: 30px;
+		padding: 0 10px;
+		background: #252525;
+		border: 1px solid #444;
+		border-radius: 6px;
+		color: #ccc;
+		font-size: 12px;
+		cursor: pointer;
+	}
+
+	.mini-btn:hover {
+		border-color: #666;
+		color: #fff;
+	}
+
+	@media (max-width: 720px) {
+		.comparison-controls,
+		.track-mixer,
+		.track-control,
+		.picker-row,
+		.mic-selector-row {
+			grid-template-columns: 1fr;
+		}
+
+		.compare-row {
+			flex-direction: column;
+			align-items: stretch;
+		}
 	}
 </style>

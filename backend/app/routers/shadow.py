@@ -20,6 +20,7 @@ TEMP_DIR = os.path.join(
 os.makedirs(TEMP_DIR, exist_ok=True)
 
 VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v", ".flv", ".wmv"}
+AUDIO_CONVERT_EXTENSIONS = {".webm", ".ogg", ".mp3", ".m4a", ".aac", ".opus", ".mp4", ".mov"}
 
 
 def save_upload(file: UploadFile) -> str:
@@ -44,13 +45,13 @@ def is_video_file(filename: str) -> bool:
     return ext in VIDEO_EXTENSIONS
 
 
-def extract_audio_from_video(video_path: str) -> str:
-    audio_path = video_path.rsplit(".", 1)[0] + ".wav"
+def convert_audio_to_wav(source_path: str) -> str:
+    audio_path = source_path.rsplit(".", 1)[0] + ".wav"
     try:
         subprocess.run(
             [
                 "ffmpeg", "-y",
-                "-i", video_path,
+                "-i", source_path,
                 "-vn",
                 "-acodec", "pcm_s16le",
                 "-ar", "16000",
@@ -63,9 +64,14 @@ def extract_audio_from_video(video_path: str) -> str:
         )
         return audio_path
     except subprocess.CalledProcessError as e:
-        raise HTTPException(status_code=500, detail=f"Failed to extract audio from video: {e.stderr.decode()[:500]}")
+        raise HTTPException(status_code=500, detail=f"Failed to convert audio: {e.stderr.decode()[:500]}")
     except subprocess.TimeoutExpired:
-        raise HTTPException(status_code=500, detail="Audio extraction timed out")
+        raise HTTPException(status_code=500, detail="Audio conversion timed out")
+
+
+def should_convert_upload(filename: str) -> bool:
+    ext = os.path.splitext(filename or "")[1].lower()
+    return ext in AUDIO_CONVERT_EXTENSIONS or ext in VIDEO_EXTENSIONS
 
 
 @router.post("/analyze-master")
@@ -73,8 +79,8 @@ async def analyze_master(audio: UploadFile = File(...)):
     path = save_upload(audio)
     audio_path = path
     try:
-        if is_video_file(audio.filename):
-            audio_path = extract_audio_from_video(path)
+        if should_convert_upload(audio.filename):
+            audio_path = convert_audio_to_wav(path)
             if audio_path != path:
                 cleanup(path)
 
@@ -121,6 +127,7 @@ async def compare_attempt(
     master_path = None
     master_audio_path = None
     user_path = None
+    user_audio_path = None
 
     try:
         # Save uploads
@@ -130,16 +137,25 @@ async def compare_attempt(
 
         # Extract audio from video if needed
         master_audio_path = master_path
-        if is_video_file(master_audio.filename):
-            logger.info("Master is a video file, extracting audio...")
-            master_audio_path = extract_audio_from_video(master_path)
+        if should_convert_upload(master_audio.filename):
+            logger.info("Converting master upload to wav...")
+            master_audio_path = convert_audio_to_wav(master_path)
             if master_audio_path != master_path:
                 cleanup(master_path)
                 master_path = None
 
+        user_audio_path = user_path
+        if should_convert_upload(user_audio.filename):
+            logger.info("Converting user upload to wav...")
+            user_audio_path = convert_audio_to_wav(user_path)
+            if user_audio_path != user_path:
+                cleanup(user_path)
+                user_path = None
+
         logger.info(f"Master saved at: {master_path}")
         logger.info(f"Master audio path: {master_audio_path}")
         logger.info(f"User saved at: {user_path}")
+        logger.info(f"User audio path: {user_audio_path}")
 
         # Duration logic
         master_duration = None
@@ -161,7 +177,7 @@ async def compare_attempt(
         logger.info(f"Master sample rate: {m_feat.get('sample_rate')}")
 
         logger.info("Extracting user features...")
-        u_feat = extract_features(user_path)
+        u_feat = extract_features(user_audio_path)
 
         logger.info("User features extracted successfully")
         logger.info(f"User duration: {u_feat.get('duration')}")
@@ -224,5 +240,9 @@ async def compare_attempt(
         if user_path:
             cleanup(user_path)
             logger.info(f"Deleted user file: {user_path}")
+
+        if user_audio_path and user_audio_path != user_path:
+            cleanup(user_audio_path)
+            logger.info(f"Deleted converted user audio: {user_audio_path}")
 
         logger.info("===== /compare-attempt finished =====")

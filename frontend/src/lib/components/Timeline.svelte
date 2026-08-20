@@ -31,7 +31,8 @@
 
 	// --- Constants & Layout ---
 	const CONFIG = {
-		PX_PER_SEC: 180,
+		MIN_PX_PER_SEC: 12,
+		DEFAULT_WIDTH: 860,
 		LEFT_MARGIN: 60,
 		MASTER_HEIGHT: 270,
 		LANE_HEIGHT: 20,
@@ -48,7 +49,9 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 
 	// --- Derived Calculations ---
 	let maxDuration = $derived(Math.max(reference.duration, comparisonReference?.duration ?? 0));
-	let contentWidth = $derived(maxDuration * CONFIG.PX_PER_SEC);
+	let availableWidth = $derived(Math.max(containerWidth || CONFIG.DEFAULT_WIDTH, 320) - CONFIG.LEFT_MARGIN - 20);
+	let pxPerSec = $derived(maxDuration > 0 ? availableWidth / maxDuration : CONFIG.MIN_PX_PER_SEC);
+	let contentWidth = $derived(availableWidth);
 	let svgWidth = $derived(contentWidth + CONFIG.LEFT_MARGIN + 20);
 	let svgHeight = $derived(
 		comparisonReference && comparisonMode === 'stacked' 
@@ -60,7 +63,7 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 	let maxRms = $derived(Math.max(0.01, ...reference.rms, ...(comparisonReference?.rms ?? [])));
 
 	// Helper to convert time to X coordinate
-	const timeToX = (t: number) => CONFIG.LEFT_MARGIN + t * CONFIG.PX_PER_SEC;
+	const timeToX = (t: number) => CONFIG.LEFT_MARGIN + t * pxPerSec;
 
 	// --- Drawing Helpers (Generators) ---
 	function generatePoints(times: number[], values: number[], max: number, top: number, bottom: number) {
@@ -100,8 +103,21 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 		pt.x = e.clientX;
 		pt.y = e.clientY;
 		const localPt = pt.matrixTransform(svg.getScreenCTM()?.inverse());
-		const seekTime = (localPt.x - CONFIG.LEFT_MARGIN) / CONFIG.PX_PER_SEC;
+		const seekTime = (localPt.x - CONFIG.LEFT_MARGIN) / pxPerSec;
 		onSeek(Math.max(0, Math.min(seekTime, reference.duration)));
+	}
+
+	function handleScrubberSeek(e: MouseEvent | KeyboardEvent) {
+		const track = e.currentTarget as HTMLDivElement;
+		if (e instanceof KeyboardEvent) {
+			if (e.key === 'ArrowLeft') onSeek(Math.max(0, currentTime - 0.5));
+			if (e.key === 'ArrowRight') onSeek(Math.min(reference.duration, currentTime + 0.5));
+			if (e.key === 'Home') onSeek(0);
+			if (e.key === 'End') onSeek(reference.duration);
+			return;
+		}
+		const rect = track.getBoundingClientRect();
+		onSeek(((e.clientX - rect.left) / rect.width) * reference.duration);
 	}
 
 	// Dynamic lane assignment (Bug Fix: smarter collision detection)
@@ -144,17 +160,22 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 		</div>
 
 		<div class="scrubber-track" 
-			onclick={(e) => {
-				const rect = e.currentTarget.getBoundingClientRect();
-				onSeek(((e.clientX - rect.left) / rect.width) * reference.duration);
-			}}>
-<div
-	class="scrubber-fill"
-	style={`width: ${(currentTime / reference.duration) * 100}%`}
-/>		</div>
+			role="slider"
+			tabindex="0"
+			aria-label="Timeline position"
+			aria-valuemin="0"
+			aria-valuemax={reference.duration}
+			aria-valuenow={currentTime}
+			onclick={handleScrubberSeek}
+			onkeydown={handleScrubberSeek}>
+			<div
+				class="scrubber-fill"
+				style={`width: ${(currentTime / reference.duration) * 100}%`}
+			></div>
+		</div>
 
 		<div class="audio-controls">
-			<button class="icon-btn" onclick={onToggleMute}>
+			<button class="icon-btn" aria-label={masterMuted ? 'Unmute master' : 'Mute master'} onclick={onToggleMute}>
 				<span class={masterMuted ? 'i-mute' : 'i-vol'}></span>
 			</button>
 			<input type="range" min="0" max="1" step="0.05" bind:value={masterVolume} oninput={() => onVolumeChange(masterVolume)} />
@@ -172,7 +193,23 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 <div
 	class="canvas-wrapper"
 	style={`width: ${svgWidth}px; height: ${svgHeight}px;`}
->			<svg viewBox={viewBox} width={svgWidth} height={svgHeight} onclick={handleSvgClick} class="timeline-svg">
+>			<svg
+				viewBox={viewBox}
+				width={svgWidth}
+				height={svgHeight}
+				onclick={handleSvgClick}
+				onkeydown={(e) => {
+					if (e.key === 'ArrowLeft') onSeek(Math.max(0, currentTime - 0.5));
+					if (e.key === 'ArrowRight') onSeek(Math.min(reference.duration, currentTime + 0.5));
+				}}
+				role="slider"
+				tabindex="0"
+				aria-label="Editor timeline"
+				aria-valuemin="0"
+				aria-valuemax={reference.duration}
+				aria-valuenow={currentTime}
+				class="timeline-svg"
+			>
 				<!-- Background -->
 				<rect width={svgWidth} height={svgHeight} fill="#0f0f0f" />
 
@@ -201,38 +238,38 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 	VOLUME
 </text>
 				<!-- Words Lane rendering -->
-        {#each reference.words as word, i}
-        	{@const x = timeToX(word.start)}
-        	{@const width = (word.end - word.start) * CONFIG.PX_PER_SEC + 8}
-        	{@const endX = x + width}
-        	{@const isActive = currentTime >= word.start && currentTime <= word.end}
-        
-        	<g class="word-group" opacity={isActive ? 1 : 0.6}>
-        		{#if isActive}
-        			<rect
-        				x={x - 4}
-        				y={CONFIG.WORD_Y_OFFSET + wordLanes[i] * CONFIG.LANE_HEIGHT}
-        				width={width}
-        				height="16"
-        				fill={CONFIG.PITCH.color}
-        				opacity="0.2"
-        				rx="4"
-        			/>
-        		{/if}
-        
-        		<text
-        			x={endX - 6}
-        			y={CONFIG.WORD_Y_OFFSET + 12 + wordLanes[i] * CONFIG.LANE_HEIGHT}
-        			fill={isActive ? CONFIG.PITCH.color : '#eee'}
-        			font-size="12"
-        			font-weight={isActive ? 'bold' : 'normal'}
-        			text-anchor="end"
-        			dominant-baseline="middle"
-        		>
-        			{word.word}
-        		</text>
-        	</g>
-        {/each}
+				{#each reference.words as word, i}
+					{@const x = timeToX(word.start)}
+					{@const width = (word.end - word.start) * pxPerSec + 8}
+					{@const endX = x + width}
+					{@const isActive = currentTime >= word.start && currentTime <= word.end}
+
+					<g class="word-group" opacity={isActive ? 1 : 0.6}>
+						{#if isActive}
+							<rect
+								x={x - 4}
+								y={CONFIG.WORD_Y_OFFSET + wordLanes[i] * CONFIG.LANE_HEIGHT}
+								width={width}
+								height="16"
+								fill={CONFIG.PITCH.color}
+								opacity="0.2"
+								rx="4"
+							/>
+						{/if}
+
+						<text
+							x={endX - 6}
+							y={CONFIG.WORD_Y_OFFSET + 12 + wordLanes[i] * CONFIG.LANE_HEIGHT}
+							fill={isActive ? CONFIG.PITCH.color : '#eee'}
+							font-size="12"
+							font-weight={isActive ? 'bold' : 'normal'}
+							text-anchor="end"
+							dominant-baseline="middle"
+						>
+							{word.word}
+						</text>
+					</g>
+				{/each}
 
 				<!-- Master Pitch Line -->
 				<polyline 
@@ -416,7 +453,7 @@ let containerEl = $state<HTMLDivElement | undefined>(undefined);
 	}
 
 	.scroll-container {
-		overflow-x: auto;
+		overflow-x: hidden;
 		overflow-y: hidden;
 		scrollbar-width: thin;
 		scrollbar-color: #444 transparent;
