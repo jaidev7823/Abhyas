@@ -1,6 +1,7 @@
 import os
 import shutil
 import uuid
+import subprocess
 from typing import Optional
 import logging
 import traceback
@@ -17,6 +18,8 @@ TEMP_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "temp"
 )
 os.makedirs(TEMP_DIR, exist_ok=True)
+
+VIDEO_EXTENSIONS = {".mp4", ".webm", ".mov", ".avi", ".mkv", ".m4v", ".flv", ".wmv"}
 
 
 def save_upload(file: UploadFile) -> str:
@@ -36,12 +39,47 @@ def cleanup(path: str):
         pass
 
 
+def is_video_file(filename: str) -> bool:
+    ext = os.path.splitext(filename or "")[1].lower()
+    return ext in VIDEO_EXTENSIONS
+
+
+def extract_audio_from_video(video_path: str) -> str:
+    audio_path = video_path.rsplit(".", 1)[0] + ".wav"
+    try:
+        subprocess.run(
+            [
+                "ffmpeg", "-y",
+                "-i", video_path,
+                "-vn",
+                "-acodec", "pcm_s16le",
+                "-ar", "16000",
+                "-ac", "1",
+                audio_path,
+            ],
+            check=True,
+            capture_output=True,
+            timeout=120,
+        )
+        return audio_path
+    except subprocess.CalledProcessError as e:
+        raise HTTPException(status_code=500, detail=f"Failed to extract audio from video: {e.stderr.decode()[:500]}")
+    except subprocess.TimeoutExpired:
+        raise HTTPException(status_code=500, detail="Audio extraction timed out")
+
+
 @router.post("/analyze-master")
 async def analyze_master(audio: UploadFile = File(...)):
     path = save_upload(audio)
+    audio_path = path
     try:
-        features = extract_features(path)
-        transcription = transcribe_audio(path)
+        if is_video_file(audio.filename):
+            audio_path = extract_audio_from_video(path)
+            if audio_path != path:
+                cleanup(path)
+
+        features = extract_features(audio_path)
+        transcription = transcribe_audio(audio_path)
         return {
             "words": transcription["words"],
             "sentences": transcription["sentences"],
@@ -58,6 +96,8 @@ async def analyze_master(audio: UploadFile = File(...)):
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         cleanup(path)
+        if audio_path != path:
+            cleanup(audio_path)
 
 # Configure logger
 logger = logging.getLogger("compare_attempt")
@@ -79,6 +119,7 @@ async def compare_attempt(
     logger.info(f"Master end: {master_end}")
 
     master_path = None
+    master_audio_path = None
     user_path = None
 
     try:
@@ -87,7 +128,17 @@ async def compare_attempt(
         master_path = save_upload(master_audio)
         user_path = save_upload(user_audio)
 
+        # Extract audio from video if needed
+        master_audio_path = master_path
+        if is_video_file(master_audio.filename):
+            logger.info("Master is a video file, extracting audio...")
+            master_audio_path = extract_audio_from_video(master_path)
+            if master_audio_path != master_path:
+                cleanup(master_path)
+                master_path = None
+
         logger.info(f"Master saved at: {master_path}")
+        logger.info(f"Master audio path: {master_audio_path}")
         logger.info(f"User saved at: {user_path}")
 
         # Duration logic
@@ -100,7 +151,7 @@ async def compare_attempt(
         # Extract features
         logger.info("Extracting master features...")
         m_feat = extract_features(
-            master_path,
+            master_audio_path,
             offset=master_start,
             duration=master_duration
         )
@@ -165,6 +216,10 @@ async def compare_attempt(
         if master_path:
             cleanup(master_path)
             logger.info(f"Deleted master file: {master_path}")
+
+        if master_audio_path and master_audio_path != master_path:
+            cleanup(master_audio_path)
+            logger.info(f"Deleted extracted audio: {master_audio_path}")
 
         if user_path:
             cleanup(user_path)

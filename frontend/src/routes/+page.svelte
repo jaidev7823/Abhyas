@@ -29,6 +29,14 @@
 	let mediaRecorder = $state<MediaRecorder | null>(null);
 	let recordingStopTimer = $state<number | null>(null);
 
+	let isVideo = $state(false);
+	let videoUrl = $state<string | null>(null);
+	let videoEl = $state<HTMLVideoElement | null>(null);
+	let previewRecordedUrl = $state<string | null>(null);
+	let dubVideoEl = $state<HTMLVideoElement | null>(null);
+	let dubAudioEl = $state<HTMLAudioElement | null>(null);
+	let dubSyncId = $state(0);
+
 	let sentences = $derived(reference?.sentences ?? []);
 	let selectedSentences = $derived.by(() => {
 		if (!reference || selectedSentenceIds.length === 0) return [];
@@ -133,8 +141,14 @@
 
 	function onMasterFile(file: File) {
 		if (masterUrl) URL.revokeObjectURL(masterUrl);
+		if (videoUrl) URL.revokeObjectURL(videoUrl);
+		if (previewRecordedUrl) URL.revokeObjectURL(previewRecordedUrl);
 		masterFile = file;
 		masterUrl = URL.createObjectURL(file);
+		const videoTypes = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-msvideo', 'video/x-matroska'];
+		isVideo = videoTypes.includes(file.type) || /\.(mp4|webm|mov|avi|mkv)$/i.test(file.name);
+		videoUrl = isVideo ? URL.createObjectURL(file) : null;
+		previewRecordedUrl = null;
 		reference = null;
 		attemptReference = null;
 		score = null;
@@ -150,8 +164,24 @@
 			audioEl.pause();
 			audioEl.src = '';
 		}
+		if (videoEl) {
+			videoEl.pause();
+			videoEl.src = '';
+		}
+		if (dubVideoEl) {
+			dubVideoEl.pause();
+			dubVideoEl.src = '';
+		}
+		if (dubAudioEl) {
+			dubAudioEl.pause();
+			dubAudioEl.src = '';
+		}
 		if (rafId) cancelAnimationFrame(rafId);
+		if (dubSyncId) { cancelAnimationFrame(dubSyncId); dubSyncId = 0; }
 		audioEl = null;
+		videoEl = null;
+		dubVideoEl = null;
+		dubAudioEl = null;
 		isPlaying = false;
 		currentTime = 0;
 	}
@@ -188,6 +218,12 @@
 					return;
 				}
 				currentTime = Math.max(0, audioEl.currentTime - practiceRange.start);
+				if (videoEl) {
+					const videoTime = practiceRange.start + currentTime;
+					if (Math.abs(videoEl.currentTime - videoTime) > 0.1) {
+						videoEl.currentTime = videoTime;
+					}
+				}
 			}
 			if (audioEl && !audioEl.paused) rafId = requestAnimationFrame(tick);
 		}
@@ -199,14 +235,20 @@
 		if (audioEl.currentTime < practiceRange.start || audioEl.currentTime >= practiceRange.end) {
 			audioEl.currentTime = practiceRange.start;
 			currentTime = 0;
+			if (videoEl) videoEl.currentTime = practiceRange.start;
 		}
 		await audioEl.play();
+		if (videoEl) {
+			videoEl.currentTime = audioEl.currentTime;
+			await videoEl.play().catch(() => {});
+		}
 		isPlaying = true;
 		startPlaybackLoop();
 	}
 
 	function pause() {
 		if (audioEl) audioEl.pause();
+		if (videoEl) videoEl.pause();
 		isPlaying = false;
 		if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
 	}
@@ -216,6 +258,50 @@
 			audioEl.currentTime = practiceRange.start + t;
 			currentTime = t;
 		}
+		if (videoEl) {
+			videoEl.currentTime = practiceRange.start + t;
+		}
+	}
+
+	let recordingSyncId = $state(0);
+	function startRecordingSync() {
+		if (recordingSyncId) cancelAnimationFrame(recordingSyncId);
+		function tick() {
+			if (audioEl && videoEl && !audioEl.paused) {
+				const videoTime = audioEl.currentTime;
+				if (Math.abs(videoEl.currentTime - videoTime) > 0.1) {
+					videoEl.currentTime = videoTime;
+				}
+			}
+			if (audioEl && !audioEl.paused) recordingSyncId = requestAnimationFrame(tick);
+		}
+		recordingSyncId = requestAnimationFrame(tick);
+	}
+	function stopRecordingSync() {
+		if (recordingSyncId) { cancelAnimationFrame(recordingSyncId); recordingSyncId = 0; }
+	}
+
+	function startDubPreview() {
+		if (!dubVideoEl || !dubAudioEl) return;
+		dubVideoEl.currentTime = 0;
+		dubAudioEl.currentTime = 0;
+		dubVideoEl.play();
+		dubAudioEl.play();
+		if (dubSyncId) cancelAnimationFrame(dubSyncId);
+		function tick() {
+			if (dubVideoEl && dubAudioEl && !dubVideoEl.paused) {
+				if (Math.abs(dubVideoEl.currentTime - dubAudioEl.currentTime) > 0.15) {
+					dubAudioEl.currentTime = dubVideoEl.currentTime;
+				}
+				dubSyncId = requestAnimationFrame(tick);
+			}
+		}
+		dubSyncId = requestAnimationFrame(tick);
+	}
+	function stopDubPreview() {
+		if (dubSyncId) { cancelAnimationFrame(dubSyncId); dubSyncId = 0; }
+		if (dubVideoEl) dubVideoEl.pause();
+		if (dubAudioEl) dubAudioEl.pause();
 	}
 
 	function toggleMasterMute() {
@@ -330,6 +416,12 @@ async function startRecording() {
 			isRecording = true;
 			seek(0);
 			await play();
+			if (videoEl) {
+				videoEl.currentTime = 0;
+				videoEl.muted = true;
+				await videoEl.play().catch(() => {});
+				startRecordingSync();
+			}
 			recorder.start();
       recordingStopTimer = window.setTimeout(() => {
       	if (
@@ -353,6 +445,7 @@ async function startRecording() {
 		if (mediaRecorder && mediaRecorder.state === 'recording') {
 			mediaRecorder.stop();
 		}
+		stopRecordingSync();
 		pause();
 		isRecording = false;
 	}
@@ -392,10 +485,19 @@ async function startRecording() {
 	function resetAll() {
 		if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
 		if (masterUrl) URL.revokeObjectURL(masterUrl);
+		if (videoUrl) URL.revokeObjectURL(videoUrl);
 		if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+		if (previewRecordedUrl) URL.revokeObjectURL(previewRecordedUrl);
+		stopDubPreview();
+		stopRecordingSync();
 		cleanupAudio();
 		masterFile = null;
 		masterUrl = null;
+		videoUrl = null;
+		isVideo = false;
+		previewRecordedUrl = null;
+		dubVideoEl = null;
+		dubAudioEl = null;
 		reference = null;
 		attemptReference = null;
 		score = null;
@@ -424,7 +526,7 @@ async function startRecording() {
 		<section class="section">
 			<h2 class="section-label">
 				<span class="step-num">1</span>
-				Upload Master Audio
+				{isVideo ? 'Upload Master Video' : 'Upload Master Audio'}
 			</h2>
 			{#if !masterFile}
 				<UploadZone onFile={onMasterFile} />
@@ -493,20 +595,31 @@ async function startRecording() {
 						</p>
 					</div>
 				{/if}
-				<Timeline
-					reference={activeReference}
-					comparisonReference={attemptReference}
-					{currentTime}
-					{isPlaying}
-					{masterMuted}
-					{masterVolume}
-					onPlay={play}
-					onPause={pause}
-					onSeek={seek}
-					onToggleMute={toggleMasterMute}
-					onVolumeChange={setMasterVolume}
-				/>
-			</section>
+			<Timeline
+				reference={activeReference}
+				comparisonReference={attemptReference}
+				{currentTime}
+				{isPlaying}
+				{masterMuted}
+				{masterVolume}
+				onPlay={play}
+				onPause={pause}
+				onSeek={seek}
+				onToggleMute={toggleMasterMute}
+				onVolumeChange={setMasterVolume}
+			/>
+			{#if isVideo && videoUrl}
+				<div class="video-preview-container">
+					<video
+						class="video-preview"
+						src={videoUrl}
+						playsinline
+						muted
+						bind:this={videoEl}
+					></video>
+				</div>
+			{/if}
+		</section>
 
 			<!-- Step 3: Recording -->
 			<section class="section">
@@ -553,28 +666,56 @@ async function startRecording() {
 						</div>
 					{/if}
 
-					{#if recordedUrl && !isRecording}
-						<div class="recorded-preview">
-              <audio controls src={recordedUrl} class="audio-player"></audio>
-							<div class="compare-row">
-								<button class="btn btn-primary" onclick={compare} disabled={loading}>
-									{#if loading}
-                    <span class="spinner"></span>
-                    Comparing...
-									{:else}
-										Compare with Master
-									{/if}
-								</button>
-								<button class="btn btn-secondary" onclick={() => {
-									recordedBlob = null;
-									if (recordedUrl) URL.revokeObjectURL(recordedUrl);
-									recordedUrl = null;
-									score = null;
-									attemptReference = null;
-								}}>Re-record</button>
+				{#if recordedUrl && !isRecording}
+					<div class="recorded-preview">
+						{#if isVideo && videoUrl}
+							<div class="dub-preview-container">
+								<video
+									class="dub-preview-video"
+									src={videoUrl}
+									playsinline
+									muted
+									bind:this={dubVideoEl}
+									onplay={() => {
+										if (dubAudioEl) {
+											dubAudioEl.currentTime = dubVideoEl?.currentTime ?? 0;
+											dubAudioEl.play();
+											startDubPreview();
+										}
+									}}
+									onpause={() => stopDubPreview()}
+									onseeked={() => {
+										if (dubAudioEl && dubVideoEl) {
+											dubAudioEl.currentTime = dubVideoEl.currentTime;
+										}
+									}}
+								></video>
+								<div class="dub-preview-overlay">
+									<span class="dub-label">Your Dub + Original Video</span>
+								</div>
 							</div>
+						{/if}
+            <audio controls src={recordedUrl} class="audio-player" bind:this={dubAudioEl}></audio>
+						<div class="compare-row">
+							<button class="btn btn-primary" onclick={compare} disabled={loading}>
+								{#if loading}
+                  <span class="spinner"></span>
+                  Comparing...
+								{:else}
+									Compare with Master
+								{/if}
+							</button>
+							<button class="btn btn-secondary" onclick={() => {
+								stopDubPreview();
+								recordedBlob = null;
+								if (recordedUrl) URL.revokeObjectURL(recordedUrl);
+								recordedUrl = null;
+								score = null;
+								attemptReference = null;
+							}}>Re-record</button>
 						</div>
-					{/if}
+					</div>
+				{/if}
 				</div>
 			</section>
 		{/if}
@@ -925,5 +1066,55 @@ async function startRecording() {
 		font-size: 18px;
 		margin-left: auto;
 		padding: 0 4px;
+	}
+
+	.video-preview-container {
+		margin-top: 16px;
+		border-radius: 8px;
+		overflow: hidden;
+		border: 1px solid #333;
+		background: #000;
+	}
+
+	.video-preview {
+		width: 100%;
+		max-height: 360px;
+		display: block;
+		object-fit: contain;
+		background: #000;
+	}
+
+	.dub-preview-container {
+		position: relative;
+		border-radius: 8px;
+		overflow: hidden;
+		border: 1px solid #4fc3f7;
+		background: #000;
+	}
+
+	.dub-preview-video {
+		width: 100%;
+		max-height: 360px;
+		display: block;
+		object-fit: contain;
+		background: #000;
+	}
+
+	.dub-preview-overlay {
+		position: absolute;
+		top: 8px;
+		left: 8px;
+		background: rgba(0, 0, 0, 0.7);
+		border: 1px solid rgba(79, 195, 247, 0.4);
+		border-radius: 6px;
+		padding: 4px 10px;
+	}
+
+	.dub-label {
+		color: #4fc3f7;
+		font-size: 11px;
+		font-weight: 600;
+		text-transform: uppercase;
+		letter-spacing: 0.5px;
 	}
 </style>

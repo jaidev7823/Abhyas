@@ -109,7 +109,7 @@ DTW distances converted via `score = 100 * exp(-dist / 0.5)`, clipped to [0, 100
 ```bash
 cd backend
 source venv/bin/activate
-uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn app.main:app --host 0.0.0.0 --port 8001
 ```
 
 ---

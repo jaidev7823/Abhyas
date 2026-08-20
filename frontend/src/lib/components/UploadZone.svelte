@@ -30,7 +30,7 @@
 >
 	<input
 		type="file"
-		accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac"
+		accept="audio/*,video/*,.wav,.mp3,.m4a,.ogg,.flac,.mp4,.webm,.mov,.avi,.mkv"
 		class="hidden"
 		bind:this={inputEl}
 		onchange={handleChange}
@@ -40,8 +40,8 @@
 		<polyline points="17 8 12 3 7 8" />
 		<line x1="12" y1="3" x2="12" y2="15" />
 	</svg>
-	<p class="upload-text">Drop audio file here or click to browse</p>
-	<p class="upload-hint">WAV, MP3, M4A, OGG, FLAC</p>
+	<p class="upload-text">Drop audio or video file here or click to browse</p>
+	<p class="upload-hint">WAV, MP3, M4A, OGG, FLAC, MP4, WebM, MOV</p>
 </div>
 
 <style>
