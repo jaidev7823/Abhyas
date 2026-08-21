@@ -35,41 +35,93 @@
 		bind:this={inputEl}
 		onchange={handleChange}
 	/>
-	<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-		<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-		<polyline points="17 8 12 3 7 8" />
-		<line x1="12" y1="3" x2="12" y2="15" />
-	</svg>
-	<p class="upload-text">Drop audio or video file here or click to browse</p>
-	<p class="upload-hint">WAV, MP3, M4A, OGG, FLAC, MP4, WebM, MOV</p>
+	<div class="upload-icon-container">
+		<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+			<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+			<polyline points="17 8 12 3 7 8" />
+			<line x1="12" y1="3" x2="12" y2="15" />
+		</svg>
+	</div>
+	<p class="upload-title">Drop Master Audio or Video Here</p>
+	<p class="upload-subtitle">or click to browse session files</p>
+	<div class="format-tags">
+		<span>WAV</span>
+		<span>MP3</span>
+		<span>M4A</span>
+		<span>FLAC</span>
+		<span>MP4</span>
+		<span>WEBM</span>
+		<span>MOV</span>
+	</div>
 </div>
 
 <style>
 	.upload-zone {
-		border: 2px dashed #444;
+		border: 2px dashed #1e2029;
 		border-radius: 12px;
-		padding: 32px;
+		padding: 40px 24px;
 		text-align: center;
 		cursor: pointer;
-		transition: all 0.2s;
-		background: #1a1a1a;
+		transition: all 0.2s ease;
+		background: #11131a;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
 	}
 	.upload-zone:hover,
 	.upload-zone.dragging {
-		border-color: #4fc3f7;
-		background: #1e2a33;
+		border-color: #38bdf8;
+		background: #141722;
+		box-shadow: 0 0 24px rgba(56, 189, 248, 0.08);
+	}
+	.upload-icon-container {
+		width: 60px;
+		height: 60px;
+		border-radius: 50%;
+		background: rgba(56, 189, 248, 0.08);
+		border: 1px solid rgba(56, 189, 248, 0.2);
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		margin-bottom: 8px;
+		transition: transform 0.2s ease;
+	}
+	.upload-zone:hover .upload-icon-container {
+		transform: translateY(-2px) scale(1.05);
 	}
 	.hidden {
 		display: none;
 	}
-	.upload-text {
-		margin: 12px 0 4px;
-		color: #ccc;
-		font-size: 14px;
-	}
-	.upload-hint {
+	.upload-title {
 		margin: 0;
-		color: #666;
-		font-size: 12px;
+		color: #f1f5f9;
+		font-size: 15px;
+		font-weight: 600;
+		letter-spacing: 0.2px;
+	}
+	.upload-subtitle {
+		margin: 0 0 12px;
+		color: #64748b;
+		font-size: 13px;
+	}
+	.format-tags {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		justify-content: center;
+	}
+	.format-tags span {
+		background: #181b26;
+		border: 1px solid #222636;
+		color: #94a3b8;
+		font-size: 10px;
+		font-weight: 600;
+		letter-spacing: 0.5px;
+		padding: 3px 8px;
+		border-radius: 4px;
+		font-family: monospace;
 	}
 </style>
+

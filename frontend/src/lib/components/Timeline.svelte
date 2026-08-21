@@ -6,13 +6,9 @@
 		comparisonReference?: ReferenceData | null;
 		currentTime: number;
 		isPlaying: boolean;
-		masterMuted?: boolean;
-		masterVolume?: number;
-		onPlay: () => void;
-		onPause: () => void;
 		onSeek: (t: number) => void;
-		onToggleMute?: () => void;
-		onVolumeChange?: (volume: number) => void;
+		onPlay?: () => void;
+		onPause?: () => void;
 	}
 
 	let {
@@ -20,488 +16,700 @@
 		comparisonReference = null,
 		currentTime,
 		isPlaying,
-		masterMuted = false,
-		masterVolume = 1,
-		onPlay,
-		onPause,
 		onSeek,
-		onToggleMute = () => {},
-		onVolumeChange = () => {},
+		onPlay = () => {},
+		onPause = () => {},
 	}: Props = $props();
 
-	// --- Constants & Layout ---
+	// --- Curve Visibility State ---
+	let showMasterVol = $state(true);
+	let showAttemptVol = $state(true);
+	let showMasterPitch = $state(true);
+	let showAttemptPitch = $state(true);
+
+	// --- Layout & Dimensions ---
+	let containerEl = $state<HTMLDivElement | null>(null);
+	let containerWidth = $state(800);
+	let isDragging = $state(false);
+
 	const CONFIG = {
-		MIN_PX_PER_SEC: 12,
-		DEFAULT_WIDTH: 860,
-		LEFT_MARGIN: 60,
-		MASTER_HEIGHT: 270,
-		LANE_HEIGHT: 20,
-		MAX_LANES: 4,
-		WORD_Y_OFFSET: 10,
-		PITCH: { top: 110, bottom: 200, color: '#4fc3f7' },
-		VOL: { top: 210, bottom: 260, color: '#81c784' },
-		COMP: { gap: 20, height: 200, pitchColor: '#ffb74d', volColor: '#ba68c8' }
+		HEIGHT: 280,
+		LEFT_MARGIN: 56,
+		RIGHT_MARGIN: 20,
+		PITCH: { top: 68, bottom: 185, color: '#fb923c' },
+		VOL: { top: 195, bottom: 255, color: '#38bdf8' }
 	};
 
-let containerEl = $state<HTMLDivElement | undefined>(undefined);
-		let containerWidth = $state(0);
-	let comparisonMode: 'stacked' | 'overlap' = $state('stacked');
+	// --- Derived Computations ---
+	let duration = $derived(Math.max(0.1, reference.duration, comparisonReference?.duration ?? 0));
+	let availableWidth = $derived(Math.max(320, containerWidth - CONFIG.LEFT_MARGIN - CONFIG.RIGHT_MARGIN));
+	let pxPerSec = $derived(availableWidth / duration);
+	let svgWidth = $derived(containerWidth || (availableWidth + CONFIG.LEFT_MARGIN + CONFIG.RIGHT_MARGIN));
+	let svgHeight = CONFIG.HEIGHT;
 
-	// --- Derived Calculations ---
-	let maxDuration = $derived(Math.max(reference.duration, comparisonReference?.duration ?? 0));
-	let availableWidth = $derived(Math.max(containerWidth || CONFIG.DEFAULT_WIDTH, 320) - CONFIG.LEFT_MARGIN - 20);
-	let pxPerSec = $derived(maxDuration > 0 ? availableWidth / maxDuration : CONFIG.MIN_PX_PER_SEC);
-	let contentWidth = $derived(availableWidth);
-	let svgWidth = $derived(contentWidth + CONFIG.LEFT_MARGIN + 20);
-	let svgHeight = $derived(
-		comparisonReference && comparisonMode === 'stacked' 
-			? CONFIG.MASTER_HEIGHT + CONFIG.COMP.gap + CONFIG.COMP.height 
-			: CONFIG.MASTER_HEIGHT
-	);
-
-	let maxPitch = $derived(Math.max(1, ...reference.pitch, ...(comparisonReference?.pitch ?? [])));
-	let maxRms = $derived(Math.max(0.01, ...reference.rms, ...(comparisonReference?.rms ?? [])));
-
-	// Helper to convert time to X coordinate
-	const timeToX = (t: number) => CONFIG.LEFT_MARGIN + t * pxPerSec;
-
-	// --- Drawing Helpers (Generators) ---
-	function generatePoints(times: number[], values: number[], max: number, top: number, bottom: number) {
-		if (times.length === 0) return "";
-		return times.map((t, i) => {
-			const x = timeToX(t);
-			const norm = values[i] / max;
-			const y = bottom - norm * (bottom - top);
-			return `${x.toFixed(1)},${y.toFixed(1)}`;
-		}).join(' ');
-	}
-
-	let viewBox = $derived(`0 0 ${svgWidth} ${svgHeight}`);
-
-	let volPts = $derived(generatePoints(reference.times, reference.rms, maxRms, CONFIG.VOL.top, CONFIG.VOL.bottom));
-
+	const timeToX = (t: number) => CONFIG.LEFT_MARGIN + Math.max(0, Math.min(duration, t)) * pxPerSec;
 	let cursorX = $derived(timeToX(currentTime));
 
-	// --- Effects ---
-	let raf: number;
-	$effect(() => {
-		if (!containerEl || !isPlaying) return;
-		const updateScroll = () => {
-			const cursorPos = timeToX(currentTime);
-			const target = cursorPos - containerEl!.clientWidth * 0.3; // Keep cursor at 30% of view
-			containerEl!.scrollLeft += (target - containerEl!.scrollLeft) * 0.1;
-			raf = requestAnimationFrame(updateScroll);
-		};
-		raf = requestAnimationFrame(updateScroll);
-		return () => cancelAnimationFrame(raf);
-	});
+	// Pitch & RMS bounds
+	let validPitches = $derived(
+		[...reference.pitch, ...(comparisonReference?.pitch ?? [])].filter((p) => p > 10)
+	);
+	let maxPitch = $derived(Math.max(280, ...validPitches));
+	let minPitch = $derived(validPitches.length > 0 ? Math.max(40, Math.min(100, ...validPitches)) : 50);
+	let maxRms = $derived(Math.max(0.05, ...reference.rms, ...(comparisonReference?.rms ?? [0.05])));
 
-	// --- Handlers ---
-	function handleSvgClick(e: MouseEvent) {
-		const svg = e.currentTarget as SVGSVGElement;
-		const pt = svg.createSVGPoint();
-		pt.x = e.clientX;
-		pt.y = e.clientY;
-		const localPt = pt.matrixTransform(svg.getScreenCTM()?.inverse());
-		const seekTime = (localPt.x - CONFIG.LEFT_MARGIN) / pxPerSec;
-		onSeek(Math.max(0, Math.min(seekTime, reference.duration)));
+	// --- Point & Path Generators ---
+	function generatePoints(times: number[], values: number[], max: number, top: number, bottom: number, min = 0): string {
+		if (!times || times.length === 0) return '';
+		return times
+			.map((t, i) => {
+				const x = timeToX(t);
+				const val = values[i] ?? 0;
+				const norm = max > min ? Math.min(1, Math.max(0, (val - min) / (max - min))) : 0;
+				const y = bottom - norm * (bottom - top);
+				return `${x.toFixed(1)},${y.toFixed(1)}`;
+			})
+			.join(' ');
 	}
 
-	function handleScrubberSeek(e: MouseEvent | KeyboardEvent) {
-		const track = e.currentTarget as HTMLDivElement;
-		if (e instanceof KeyboardEvent) {
-			if (e.key === 'ArrowLeft') onSeek(Math.max(0, currentTime - 0.5));
-			if (e.key === 'ArrowRight') onSeek(Math.min(reference.duration, currentTime + 0.5));
-			if (e.key === 'Home') onSeek(0);
-			if (e.key === 'End') onSeek(reference.duration);
-			return;
-		}
-		const rect = track.getBoundingClientRect();
-		onSeek(((e.clientX - rect.left) / rect.width) * reference.duration);
-	}
-
-	// Dynamic lane assignment (Bug Fix: smarter collision detection)
-	let wordLanes = $derived.by(() => {
-		const lanes = new Array(CONFIG.MAX_LANES).fill(-1);
-		return reference.words.map(word => {
-			const startX = timeToX(word.start);
-			const endX = timeToX(word.end) + 15; // Buffer
-			let laneIdx = 0;
-			for (let i = 0; i < CONFIG.MAX_LANES; i++) {
-				if (lanes[i] < startX) {
-					laneIdx = i;
-					lanes[i] = endX;
-					break;
+	function generatePitchPath(times: number[], pitch: number[], min: number, max: number, top: number, bottom: number): string {
+		if (!times || times.length === 0) return '';
+		let path = '';
+		let inVoiced = false;
+		for (let i = 0; i < times.length; i++) {
+			const p = pitch[i] ?? 0;
+			const t = times[i];
+			const x = timeToX(t);
+			if (p > 10) {
+				const norm = max > min ? Math.min(1, Math.max(0, (p - min) / (max - min))) : 0;
+				const y = bottom - norm * (bottom - top);
+				if (!inVoiced) {
+					path += ` M ${x.toFixed(1)} ${y.toFixed(1)}`;
+					inVoiced = true;
+				} else {
+					path += ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
 				}
+			} else {
+				inVoiced = false;
 			}
-			return laneIdx;
-		});
+		}
+		return path;
+	}
+
+	function generateAreaPath(times: number[], values: number[], max: number, top: number, bottom: number, min = 0): string {
+		const pts = generatePoints(times, values, max, top, bottom, min);
+		if (!pts || times.length === 0) return '';
+		const startX = timeToX(times[0]);
+		const endX = timeToX(times[times.length - 1]);
+		return `M ${startX.toFixed(1)} ${bottom} L ${pts} L ${endX.toFixed(1)} ${bottom} Z`;
+	}
+
+	// Master Paths
+	let masterPitchPath = $derived(generatePitchPath(reference.times, reference.pitch, minPitch, maxPitch, CONFIG.PITCH.top, CONFIG.PITCH.bottom));
+	let masterVolPts = $derived(generatePoints(reference.times, reference.rms, maxRms, CONFIG.VOL.top, CONFIG.VOL.bottom));
+	let masterVolArea = $derived(generateAreaPath(reference.times, reference.rms, maxRms, CONFIG.VOL.top, CONFIG.VOL.bottom));
+
+	// Attempt Paths
+	let attemptPitchPath = $derived(
+		comparisonReference
+			? generatePitchPath(comparisonReference.times, comparisonReference.pitch, minPitch, maxPitch, CONFIG.PITCH.top, CONFIG.PITCH.bottom)
+			: ''
+	);
+	let attemptVolPts = $derived(
+		comparisonReference
+			? generatePoints(comparisonReference.times, comparisonReference.rms, maxRms, CONFIG.VOL.top, CONFIG.VOL.bottom)
+			: ''
+	);
+
+	// Time markers (grid ticks)
+	let timeStep = $derived(duration > 15 ? 2 : duration > 5 ? 1 : 0.5);
+	let timeTicks = $derived.by(() => {
+		const ticks: number[] = [];
+		for (let t = 0; t <= duration; t += timeStep) {
+			ticks.push(t);
+		}
+		return ticks;
 	});
+
+	// Seeking / Dragging Handlers
+	function getTimeFromClientX(clientX: number): number {
+		if (!containerEl) return 0;
+		const rect = containerEl.getBoundingClientRect();
+		const offsetX = clientX - rect.left - CONFIG.LEFT_MARGIN;
+		const t = offsetX / pxPerSec;
+		return Math.max(0, Math.min(duration, t));
+	}
+
+	function handlePointerDown(e: PointerEvent) {
+		isDragging = true;
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+		const seekTime = getTimeFromClientX(e.clientX);
+		onSeek(seekTime);
+	}
+
+	function handlePointerMove(e: PointerEvent) {
+		if (!isDragging) return;
+		const seekTime = getTimeFromClientX(e.clientX);
+		onSeek(seekTime);
+	}
+
+	function handlePointerUp(e: PointerEvent) {
+		if (isDragging) {
+			isDragging = false;
+			try {
+				(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+			} catch (_) {}
+		}
+	}
 </script>
 
-<!-- Snippet: Y-Axis Labels -->
-{#snippet axisLabels(top: number, bottom: number, max: number, color: string, formatter: (v: number) => string)}
-	{#each [0, 0.5, 1] as frac}
-		{@const y = bottom - frac * (bottom - top)}
-		<line x1={CONFIG.LEFT_MARGIN} y1={y} x2={svgWidth} y2={y} stroke="white" stroke-width="0.5" opacity="0.1" stroke-dasharray="4" />
-		<text x={CONFIG.LEFT_MARGIN - 8} y={y + 3} fill={color} font-size="9" text-anchor="end" opacity="0.6">
-			{formatter(max * frac)}
-		</text>
-	{/each}
-{/snippet}
-
-<div class="timeline-root" bind:offsetWidth={containerWidth}>
-	<header class="toolbar">
-		<div class="transport-controls">
-			<button class="icon-btn main-action" onclick={isPlaying ? onPause : onPlay}>
-				{#if isPlaying}<span class="i-pause"></span>{:else}<span class="i-play"></span>{/if}
-			</button>
-			<span class="timer">{Math.floor(currentTime)}s / {Math.floor(reference.duration)}s</span>
+<div class="middle-shelf" bind:this={containerEl} bind:clientWidth={containerWidth}>
+	<!-- Legend & Curve Toggle Bar -->
+	<header class="legend-bar">
+		<div class="legend-title">
+			<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2">
+				<path d="M3 3v18h18" />
+				<path d="M19 9l-5 5-4-4-3 3" />
+			</svg>
+			<span>PHONETIC TIMELINE</span>
 		</div>
 
-		<div class="scrubber-track" 
-			role="slider"
-			tabindex="0"
-			aria-label="Timeline position"
-			aria-valuemin="0"
-			aria-valuemax={reference.duration}
-			aria-valuenow={currentTime}
-			onclick={handleScrubberSeek}
-			onkeydown={handleScrubberSeek}>
-			<div
-				class="scrubber-fill"
-				style={`width: ${(currentTime / reference.duration) * 100}%`}
-			></div>
-		</div>
-
-		<div class="audio-controls">
-			<button class="icon-btn" aria-label={masterMuted ? 'Unmute master' : 'Mute master'} onclick={onToggleMute}>
-				<span class={masterMuted ? 'i-mute' : 'i-vol'}></span>
+		<div class="legend-chips" role="group" aria-label="Toggle phonetic curve visibility">
+			<!-- Master Volume Chip -->
+			<button
+				type="button"
+				class="legend-chip"
+				class:active={showMasterVol}
+				onclick={() => (showMasterVol = !showMasterVol)}
+				title="Toggle Master Volume curve"
+			>
+				<span class="swatch-solid blue"></span>
+				<span class="chip-label">Master Vol</span>
 			</button>
-			<input type="range" min="0" max="1" step="0.05" bind:value={masterVolume} oninput={() => onVolumeChange(masterVolume)} />
-			
-			{#if comparisonReference}
-				<div class="toggle-group">
-					<button class:active={comparisonMode === 'stacked'} onclick={() => comparisonMode = 'stacked'}>Stack</button>
-					<button class:active={comparisonMode === 'overlap'} onclick={() => comparisonMode = 'overlap'}>Overlay</button>
-				</div>
-			{/if}
+
+			<!-- Attempt Volume Chip -->
+			<button
+				type="button"
+				class="legend-chip"
+				class:active={showAttemptVol && !!comparisonReference}
+				class:disabled={!comparisonReference}
+				onclick={() => {
+					if (comparisonReference) showAttemptVol = !showAttemptVol;
+				}}
+				title={comparisonReference ? 'Toggle Attempt Volume curve' : 'No attempt recorded yet'}
+			>
+				<span class="swatch-dashed blue"></span>
+				<span class="chip-label">Attempt Vol</span>
+			</button>
+
+			<!-- Master Pitch Chip -->
+			<button
+				type="button"
+				class="legend-chip"
+				class:active={showMasterPitch}
+				onclick={() => (showMasterPitch = !showMasterPitch)}
+				title="Toggle Master Pitch (F0) contour"
+			>
+				<span class="swatch-solid orange"></span>
+				<span class="chip-label">Master Pitch</span>
+			</button>
+
+			<!-- Attempt Pitch Chip -->
+			<button
+				type="button"
+				class="legend-chip"
+				class:active={showAttemptPitch && !!comparisonReference}
+				class:disabled={!comparisonReference}
+				onclick={() => {
+					if (comparisonReference) showAttemptPitch = !showAttemptPitch;
+				}}
+				title={comparisonReference ? 'Toggle Attempt Pitch (F0) contour' : 'No attempt recorded yet'}
+			>
+				<span class="swatch-dashed orange"></span>
+				<span class="chip-label">Attempt Pitch</span>
+			</button>
 		</div>
 	</header>
 
-	<div class="scroll-container" bind:this={containerEl}>
-<div
-	class="canvas-wrapper"
-	style={`width: ${svgWidth}px; height: ${svgHeight}px;`}
->			<svg
-				viewBox={viewBox}
-				width={svgWidth}
-				height={svgHeight}
-				onclick={handleSvgClick}
-				onkeydown={(e) => {
-					if (e.key === 'ArrowLeft') onSeek(Math.max(0, currentTime - 0.5));
-					if (e.key === 'ArrowRight') onSeek(Math.min(reference.duration, currentTime + 0.5));
-				}}
-				role="slider"
-				tabindex="0"
-				aria-label="Editor timeline"
-				aria-valuemin="0"
-				aria-valuemax={reference.duration}
-				aria-valuenow={currentTime}
-				class="timeline-svg"
-			>
-				<!-- Background -->
-				<rect width={svgWidth} height={svgHeight} fill="#0f0f0f" />
+	<!-- SVG Phonetic Canvas -->
+	<div
+		class="canvas-container"
+		role="slider"
+		tabindex="0"
+		aria-label="Interactive timeline canvas"
+		aria-valuemin="0"
+		aria-valuemax={duration}
+		aria-valuenow={currentTime}
+		onpointerdown={handlePointerDown}
+		onpointermove={handlePointerMove}
+		onpointerup={handlePointerUp}
+		onpointercancel={handlePointerUp}
+		onkeydown={(e) => {
+			if (e.key === 'ArrowLeft') onSeek(Math.max(0, currentTime - 0.2));
+			if (e.key === 'ArrowRight') onSeek(Math.min(duration, currentTime + 0.2));
+			if (e.key === ' ') {
+				e.preventDefault();
+				if (isPlaying) onPause();
+				else onPlay();
+			}
+		}}
+	>
+		<svg
+			viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+			width={svgWidth}
+			height={svgHeight}
+			class="timeline-svg"
+		>
+			<defs>
+				<!-- Pitch background gradient -->
+				<linearGradient id="pitchGrad" x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0%" stop-color="#fb923c" stop-opacity="0.04" />
+					<stop offset="100%" stop-color="#fb923c" stop-opacity="0.0" />
+				</linearGradient>
 
-				<!-- Sections Backgrounds -->
-				<rect x={CONFIG.LEFT_MARGIN} y={CONFIG.PITCH.top} width={contentWidth} height={CONFIG.PITCH.bottom - CONFIG.PITCH.top} fill="#4fc3f7" opacity="0.02" />
-				<rect x={CONFIG.LEFT_MARGIN} y={CONFIG.VOL.top} width={contentWidth} height={CONFIG.VOL.bottom - CONFIG.VOL.top} fill="#81c784" opacity="0.02" />
+				<!-- Volume background gradient -->
+				<linearGradient id="volGrad" x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0%" stop-color="#38bdf8" stop-opacity="0.06" />
+					<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.0" />
+				</linearGradient>
 
-				<!-- Y-Axis Guides -->
-				{@render axisLabels(CONFIG.PITCH.top, CONFIG.PITCH.bottom, maxPitch, CONFIG.PITCH.color, (v: number) => v.toFixed(0))}
-				{@render axisLabels(CONFIG.VOL.top, CONFIG.VOL.bottom, maxRms, CONFIG.VOL.color, (v: number) => v.toFixed(2))}
-<!-- Section Labels -->
-<text
-	transform={`translate(30 ${CONFIG.PITCH.bottom}) rotate(-90)`}
-	fill={CONFIG.PITCH.color}
-	font-size="10"
-	font-weight="bold"
->
-	PITCH
-</text>
-<text
-	transform={`translate(30 ${CONFIG.VOL.bottom}) rotate(-90)`}
-	fill={CONFIG.VOL.color}
-	font-size="10"
-	font-weight="bold"
->
-	VOLUME
-</text>
-				<!-- Words Lane rendering -->
-				{#each reference.words as word, i}
-					{@const x = timeToX(word.start)}
-					{@const width = (word.end - word.start) * pxPerSec + 8}
-					{@const endX = x + width}
-					{@const isActive = currentTime >= word.start && currentTime <= word.end}
+				<!-- Master Volume Fill -->
+				<linearGradient id="masterVolAreaGrad" x1="0" y1="0" x2="0" y2="1">
+					<stop offset="0%" stop-color="#38bdf8" stop-opacity="0.18" />
+					<stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02" />
+				</linearGradient>
+			</defs>
 
-					<g class="word-group" opacity={isActive ? 1 : 0.6}>
-						{#if isActive}
-							<rect
-								x={x - 4}
-								y={CONFIG.WORD_Y_OFFSET + wordLanes[i] * CONFIG.LANE_HEIGHT}
-								width={width}
-								height="16"
-								fill={CONFIG.PITCH.color}
-								opacity="0.2"
-								rx="4"
-							/>
-						{/if}
+			<!-- Canvas Background -->
+			<rect width={svgWidth} height={svgHeight} fill="#0b0d13" />
 
-						<text
-							x={endX - 6}
-							y={CONFIG.WORD_Y_OFFSET + 12 + wordLanes[i] * CONFIG.LANE_HEIGHT}
-							fill={isActive ? CONFIG.PITCH.color : '#eee'}
-							font-size="12"
-							font-weight={isActive ? 'bold' : 'normal'}
-							text-anchor="end"
-							dominant-baseline="middle"
-						>
-							{word.word}
-						</text>
-					</g>
-				{/each}
+			<!-- Pitch Zone Background -->
+			<rect
+				x={CONFIG.LEFT_MARGIN}
+				y={CONFIG.PITCH.top}
+				width={availableWidth}
+				height={CONFIG.PITCH.bottom - CONFIG.PITCH.top}
+				fill="url(#pitchGrad)"
+			/>
 
-				<!-- Master Pitch Line -->
-				<polyline 
-					points={generatePoints(reference.times, reference.pitch, maxPitch, CONFIG.PITCH.top, CONFIG.PITCH.bottom)} 
-					fill="none" stroke={CONFIG.PITCH.color} stroke-width="2" opacity="0.8"
+			<!-- Volume Zone Background -->
+			<rect
+				x={CONFIG.LEFT_MARGIN}
+				y={CONFIG.VOL.top}
+				width={availableWidth}
+				height={CONFIG.VOL.bottom - CONFIG.VOL.top}
+				fill="url(#volGrad)"
+			/>
+
+			<!-- Time Grid Lines & Time Markers -->
+			{#each timeTicks as tick}
+				{@const x = timeToX(tick)}
+				<line
+					x1={x}
+					y1={CONFIG.PITCH.top}
+					x2={x}
+					y2={CONFIG.VOL.bottom}
+					stroke="#1e2433"
+					stroke-width="1"
+					stroke-dasharray="3 3"
 				/>
+				<text
+					x={x}
+					y={svgHeight - 6}
+					fill="#64748b"
+					font-size="9.5"
+					font-family="monospace"
+					text-anchor="middle"
+				>
+					{tick.toFixed(1)}s
+				</text>
+			{/each}
 
-				<!-- Master Volume Path -->
-				{#if volPts}
-					<path d="M {CONFIG.LEFT_MARGIN} {CONFIG.VOL.bottom} L {volPts} L {timeToX(reference.duration)} {CONFIG.VOL.bottom} Z" fill={CONFIG.VOL.color} opacity="0.1" />
-					<polyline points={volPts} fill="none" stroke={CONFIG.VOL.color} stroke-width="1.5" opacity="0.7" />
-				{/if}
+			<!-- Pitch Y-Axis Grid Lines & Labels -->
+			{#each [minPitch, (minPitch + maxPitch) / 2, maxPitch] as pitchVal, i}
+				{@const norm = maxPitch > minPitch ? (pitchVal - minPitch) / (maxPitch - minPitch) : 0.5}
+				{@const y = CONFIG.PITCH.bottom - norm * (CONFIG.PITCH.bottom - CONFIG.PITCH.top)}
+				<line
+					x1={CONFIG.LEFT_MARGIN}
+					y1={y}
+					x2={CONFIG.LEFT_MARGIN + availableWidth}
+					y2={y}
+					stroke="#fb923c"
+					stroke-opacity="0.12"
+					stroke-width="0.75"
+				/>
+				<text
+					x={CONFIG.LEFT_MARGIN - 8}
+					y={y + 3}
+					fill="#fb923c"
+					fill-opacity="0.6"
+					font-size="9"
+					font-family="monospace"
+					text-anchor="end"
+				>
+					{Math.round(pitchVal)}Hz
+				</text>
+			{/each}
 
-<!-- Comparison Logic -->
-{#if comparisonReference}
+			<!-- Volume Y-Axis Grid Lines & Labels -->
+			{#each [0, maxRms / 2, maxRms] as rmsVal, i}
+				{@const norm = maxRms > 0 ? rmsVal / maxRms : 0.5}
+				{@const y = CONFIG.VOL.bottom - norm * (CONFIG.VOL.bottom - CONFIG.VOL.top)}
+				<line
+					x1={CONFIG.LEFT_MARGIN}
+					y1={y}
+					x2={CONFIG.LEFT_MARGIN + availableWidth}
+					y2={y}
+					stroke="#38bdf8"
+					stroke-opacity="0.1"
+					stroke-width="0.75"
+				/>
+				<text
+					x={CONFIG.LEFT_MARGIN - 8}
+					y={y + 3}
+					fill="#38bdf8"
+					fill-opacity="0.6"
+					font-size="9"
+					font-family="monospace"
+					text-anchor="end"
+				>
+					{(rmsVal * 100).toFixed(0)}%
+				</text>
+			{/each}
 
-	<!-- OVERLAY MODE -->
-	{#if comparisonMode === 'overlap'}
-
-		<!-- Comparison Pitch -->
-		<polyline 
-			points={generatePoints(
-				comparisonReference.times,
-				comparisonReference.pitch,
-				maxPitch,
-				CONFIG.PITCH.top,
-				CONFIG.PITCH.bottom
-			)} 
-			fill="none"
-			stroke={CONFIG.COMP.pitchColor}
-			stroke-width="2"
-			stroke-dasharray="4 2"
-			opacity="0.95"
-		/>
-
-		<!-- Comparison Volume -->
-		{@const overlapVolPts = generatePoints(
-			comparisonReference.times,
-			comparisonReference.rms,
-			maxRms,
-			CONFIG.VOL.top,
-			CONFIG.VOL.bottom
-		)}
-
-		{#if overlapVolPts}
-			<!-- Filled Area -->
-			<path
-				d={`M ${CONFIG.LEFT_MARGIN} ${CONFIG.VOL.bottom} 
-					L ${overlapVolPts} 
-					L ${timeToX(comparisonReference.duration)} ${CONFIG.VOL.bottom} Z`}
-				fill={CONFIG.COMP.volColor}
-				opacity="0.08"
-			/>
-
-			<!-- Volume Line -->
-			<polyline
-				points={overlapVolPts}
-				fill="none"
-				stroke={CONFIG.COMP.volColor}
-				stroke-width="1.5"
-				stroke-dasharray="4 2"
-				opacity="0.95"
-			/>
-		{/if}
-
-	{:else}
-
-		<!-- STACKED MODE -->
-		{@const offset = CONFIG.MASTER_HEIGHT + CONFIG.COMP.gap}
-
-		<g transform={`translate(0, ${offset})`}>
-			
+			<!-- Section Labels on Left Margin -->
 			<text
-				x="10"
-				y="20"
-				fill={CONFIG.COMP.pitchColor}
-				font-size="10"
-				font-weight="bold"
+				x="16"
+				y={(CONFIG.PITCH.top + CONFIG.PITCH.bottom) / 2}
+				fill="#fb923c"
+				fill-opacity="0.75"
+				font-size="8.5"
+				font-weight="700"
+				letter-spacing="1"
+				text-anchor="middle"
+				transform={`rotate(-90, 16, ${(CONFIG.PITCH.top + CONFIG.PITCH.bottom) / 2})`}
 			>
-				ATTEMPT
+				PITCH (F0)
 			</text>
 
-			<!-- Pitch -->
-			<polyline 
-				points={generatePoints(
-					comparisonReference.times,
-					comparisonReference.pitch,
-					maxPitch,
-					20,
-					100
-				)} 
-				fill="none"
-				stroke={CONFIG.COMP.pitchColor}
-				stroke-width="2"
-			/>
+			<text
+				x="16"
+				y={(CONFIG.VOL.top + CONFIG.VOL.bottom) / 2}
+				fill="#38bdf8"
+				fill-opacity="0.75"
+				font-size="8.5"
+				font-weight="700"
+				letter-spacing="1"
+				text-anchor="middle"
+				transform={`rotate(-90, 16, ${(CONFIG.VOL.top + CONFIG.VOL.bottom) / 2})`}
+			>
+				VOL (RMS)
+			</text>
 
-			<!-- Volume -->
-			<polyline 
-				points={generatePoints(
-					comparisonReference.times,
-					comparisonReference.rms,
-					maxRms,
-					110,
-					180
-				)} 
-				fill="none"
-				stroke={CONFIG.COMP.volColor}
-				stroke-width="1.5"
-			/>
+			<!-- 1. Master Volume Area & Line (Solid Blue #38bdf8) -->
+			{#if showMasterVol && masterVolPts}
+				<path d={masterVolArea} fill="url(#masterVolAreaGrad)" />
+				<polyline
+					points={masterVolPts}
+					fill="none"
+					stroke="#38bdf8"
+					stroke-width="2"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					opacity="0.9"
+				/>
+			{/if}
 
-		</g>
+			<!-- 2. Attempt Volume Line (Dotted/Dashed Blue #38bdf8, stroke-dasharray="4 4") -->
+			{#if showAttemptVol && comparisonReference && attemptVolPts}
+				<polyline
+					points={attemptVolPts}
+					fill="none"
+					stroke="#38bdf8"
+					stroke-width="2"
+					stroke-dasharray="4 4"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					opacity="0.95"
+				/>
+			{/if}
 
-	{/if}
+			<!-- 3. Master Pitch Line (Solid Orange #fb923c) -->
+			{#if showMasterPitch && masterPitchPath}
+				<path
+					d={masterPitchPath}
+					fill="none"
+					stroke="#fb923c"
+					stroke-width="2.5"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					opacity="0.95"
+					style="filter: drop-shadow(0 0 4px rgba(251, 146, 60, 0.4));"
+				/>
+			{/if}
 
-{/if}
+			<!-- 4. Attempt Pitch Line (Dotted/Dashed Orange #fb923c, stroke-dasharray="5 4") -->
+			{#if showAttemptPitch && comparisonReference && attemptPitchPath}
+				<path
+					d={attemptPitchPath}
+					fill="none"
+					stroke="#fb923c"
+					stroke-width="2.5"
+					stroke-dasharray="5 4"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					opacity="0.95"
+					style="filter: drop-shadow(0 0 4px rgba(251, 146, 60, 0.4));"
+				/>
+			{/if}
 
-				<!-- Playhead Cursor -->
-				<g class="cursor">
-					<line x1={cursorX} y1="0" x2={cursorX} y2={svgHeight} stroke="#fff" stroke-width="2" />
-					<circle cx={cursorX} cy="0" r="4" fill="#fff" />
+			<!-- Staggered Word Flag Tags (Alternating 2 Lanes based on index) -->
+			{#each reference.words as word, i}
+				{@const lane = i % 2}
+				{@const tagY = lane === 0 ? 8 : 32}
+				{@const tagHeight = 18}
+				{@const tagX = timeToX(word.start)}
+				{@const tagW = Math.max(34, word.word.length * 7.2 + 14)}
+				{@const isActive = currentTime >= word.start && currentTime <= word.end}
+
+				<!-- Anchor tick line down to pitch area top -->
+				<line
+					x1={tagX}
+					y1={tagY + tagHeight}
+					x2={tagX}
+					y2={CONFIG.PITCH.top}
+					stroke={isActive ? '#38bdf8' : '#2a3248'}
+					stroke-width={isActive ? '1.5' : '1'}
+					stroke-dasharray={isActive ? '' : '2 2'}
+				/>
+				<circle
+					cx={tagX}
+					cy={CONFIG.PITCH.top}
+					r={isActive ? '3' : '2'}
+					fill={isActive ? '#38bdf8' : '#334155'}
+				/>
+
+				<!-- Word Flag Tag Pill -->
+				<!-- svelte-ignore a11y_click_events_have_key_events -->
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<g
+					class="word-tag"
+					class:active={isActive}
+					onclick={(e) => {
+						e.stopPropagation();
+						onSeek(word.start);
+					}}
+					style="cursor: pointer;"
+				>
+					<rect
+						x={tagX}
+						y={tagY}
+						width={tagW}
+						height={tagHeight}
+						rx="4"
+						fill={isActive ? '#38bdf8' : '#141824'}
+						stroke={isActive ? '#38bdf8' : '#242d40'}
+						stroke-width="1"
+						style={isActive ? 'filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));' : ''}
+					/>
+					<text
+						x={tagX + tagW / 2}
+						y={tagY + tagHeight / 2 + 1}
+						text-anchor="middle"
+						dominant-baseline="central"
+						fill={isActive ? '#090a0f' : '#cbd5e1'}
+						font-size="10.5"
+						font-weight={isActive ? '700' : '500'}
+					>
+						{word.word}
+					</text>
 				</g>
-			</svg>
-		</div>
+			{/each}
+
+			<!-- Vertical Playhead Cursor & Real-Time Timestamp Badge -->
+			<g class="playhead-group">
+				<!-- Vertical Playhead Line -->
+				<line
+					x1={cursorX}
+					y1="0"
+					x2={cursorX}
+					y2={svgHeight - 14}
+					stroke="#ffffff"
+					stroke-width="2"
+					style="filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.8));"
+				/>
+
+				<!-- Bottom anchor needle -->
+				<polygon
+					points={`${cursorX - 5},${svgHeight - 14} ${cursorX + 5},${svgHeight - 14} ${cursorX},${svgHeight - 20}`}
+					fill="#ffffff"
+				/>
+
+				<!-- Top Timestamp Badge Pill -->
+				<rect
+					x={cursorX - 22}
+					y="2"
+					width="44"
+					height="16"
+					rx="3"
+					fill="#38bdf8"
+					style="filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6));"
+				/>
+				<text
+					x={cursorX}
+					y="11"
+					text-anchor="middle"
+					dominant-baseline="central"
+					fill="#090a0f"
+					font-size="9"
+					font-weight="700"
+					font-family="monospace"
+				>
+					{currentTime.toFixed(2)}s
+				</text>
+			</g>
+		</svg>
 	</div>
 </div>
 
 <style>
-	.timeline-root {
-		--bg-dark: #121212;
-		--bg-lighter: #1e1e1e;
-		--accent: #4fc3f7;
-		background: var(--bg-dark);
-		border-radius: 8px;
+	.middle-shelf {
+		background: #11131a;
+		border: 1px solid #1e2029;
+		border-radius: 12px;
+		overflow: hidden;
 		display: flex;
 		flex-direction: column;
 		user-select: none;
-		border: 1px solid #333;
+		box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
 	}
 
-	.toolbar {
+	.legend-bar {
 		display: flex;
 		align-items: center;
-		padding: 8px 16px;
-		gap: 16px;
-		background: var(--bg-lighter);
-		border-bottom: 1px solid #333;
-	}
-
-	.transport-controls {
-		display: flex;
-		align-items: center;
+		justify-content: space-between;
+		padding: 10px 16px;
+		background: #141722;
+		border-bottom: 1px solid #1e2029;
 		gap: 12px;
+		flex-wrap: wrap;
 	}
 
-	.timer {
-		font-family: monospace;
-		font-size: 13px;
-		color: #aaa;
-		min-width: 80px;
-	}
-
-	.scrubber-track {
-		flex: 1;
-		height: 8px;
-		background: #333;
-		border-radius: 4px;
-		position: relative;
-		cursor: pointer;
-	}
-
-	.scrubber-fill {
-		height: 100%;
-		background: var(--accent);
-		border-radius: 4px;
-	}
-
-	.audio-controls {
+	.legend-title {
 		display: flex;
 		align-items: center;
-		gap: 10px;
+		gap: 8px;
+		color: #94a3b8;
+		font-size: 11px;
+		font-weight: 700;
+		letter-spacing: 1px;
+		text-transform: uppercase;
 	}
 
-	.scroll-container {
+	.legend-chips {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+
+	.legend-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 7px;
+		background: #0d0f17;
+		border: 1px solid #222738;
+		border-radius: 6px;
+		padding: 4px 10px;
+		color: #64748b;
+		font-size: 11px;
+		font-weight: 600;
+		cursor: pointer;
+		transition: all 0.15s ease;
+	}
+
+	.legend-chip:hover:not(.disabled) {
+		background: #181d2c;
+		border-color: #333d56;
+		color: #cbd5e1;
+	}
+
+	.legend-chip.active {
+		background: #181f30;
+		border-color: #2e3c5a;
+		color: #f1f5f9;
+	}
+
+	.legend-chip.disabled {
+		opacity: 0.35;
+		cursor: not-allowed;
+	}
+
+	.chip-label {
+		font-size: 11px;
+		font-weight: 600;
+	}
+
+	/* Swatches */
+	.swatch-solid {
+		display: inline-block;
+		width: 16px;
+		height: 3px;
+		border-radius: 1.5px;
+	}
+
+	.swatch-solid.blue {
+		background: #38bdf8;
+		box-shadow: 0 0 6px rgba(56, 189, 248, 0.5);
+	}
+
+	.swatch-solid.orange {
+		background: #fb923c;
+		box-shadow: 0 0 6px rgba(251, 146, 60, 0.5);
+	}
+
+	.swatch-dashed {
+		display: inline-block;
+		width: 16px;
+		height: 3px;
+		background: repeating-linear-gradient(
+			90deg,
+			currentColor,
+			currentColor 4px,
+			transparent 4px,
+			transparent 8px
+		);
+	}
+
+	.swatch-dashed.blue {
+		color: #38bdf8;
+	}
+
+	.swatch-dashed.orange {
+		color: #fb923c;
+	}
+
+	.canvas-container {
+		width: 100%;
 		overflow-x: hidden;
 		overflow-y: hidden;
-		scrollbar-width: thin;
-		scrollbar-color: #444 transparent;
+		position: relative;
+		cursor: crosshair;
+		touch-action: none;
 	}
 
 	.timeline-svg {
 		display: block;
-		cursor: crosshair;
+		width: 100%;
+		height: 280px;
 	}
 
-	.icon-btn {
-		background: none;
-		border: 1px solid #444;
-		color: #ccc;
-		border-radius: 4px;
-		padding: 4px 8px;
-		cursor: pointer;
+	.word-tag {
+		transition: transform 0.1s ease;
 	}
 
-	.icon-btn:hover {
-		border-color: var(--accent);
-		color: #fff;
+	.word-tag:hover {
+		transform: translateY(-1px);
 	}
-
-	.toggle-group {
-		display: flex;
-		border: 1px solid #444;
-		border-radius: 4px;
-		overflow: hidden;
-	}
-
-	.toggle-group button {
-		background: none;
-		border: none;
-		color: #888;
-		padding: 4px 8px;
-		font-size: 11px;
-		cursor: pointer;
-	}
-
-	.toggle-group button.active {
-		background: #444;
-		color: #fff;
-	}
-
-	/* Simple pure CSS icons for the demo */
-	.i-play::before { content: "▶"; }
-	.i-pause::before { content: "II"; font-weight: bold; }
-	.i-vol::before { content: "🔊"; }
-	.i-mute::before { content: "🔇"; }
 </style>
+

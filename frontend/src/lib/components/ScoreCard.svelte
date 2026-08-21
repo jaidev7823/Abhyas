@@ -4,48 +4,68 @@
 	let { score }: { score: ScoreData } = $props();
 
 	function scoreColor(val: number): string {
-		if (val >= 80) return '#4caf50';
-		if (val >= 60) return '#ff9800';
-		return '#f44336';
+		if (val >= 80) return '#22c55e';
+		if (val >= 60) return '#fb923c';
+		return '#ef4444';
 	}
 
-	function arcPath(val: number): string {
-		const r = 36;
-		const circ = 2 * Math.PI * r;
-		const offset = circ * (1 - val / 100);
-		return `M ${r} 2 A ${r - 2} ${r - 2} 0 ${val > 50 ? 1 : 0} 1 ${r - 2} ${2 * r - 2}`;
+	function scoreGrade(val: number): string {
+		if (val >= 85) return 'EXCELLENT MATCH';
+		if (val >= 70) return 'GOOD TAKE';
+		if (val >= 50) return 'FAIR ACCURACY';
+		return 'PRACTICE NEEDED';
 	}
 </script>
 
 <div class="score-card">
-	<div class="overall">
-		<svg width="80" height="80" viewBox="0 0 80 80">
-			<circle cx="40" cy="40" r="36" fill="none" stroke="#333" stroke-width="4" />
-			<circle
-				cx="40" cy="40" r="36"
-				fill="none" stroke={scoreColor(score.overall)}
-				stroke-width="4"
-				stroke-dasharray="226.2"
-				stroke-dashoffset={226.2 * (1 - score.overall / 100)}
-				stroke-linecap="round"
-				transform="rotate(-90 40 40)"
-			/>
-			<text x="40" y="40" text-anchor="middle" dominant-baseline="central" fill="white" font-size="20" font-weight="bold">
-				{score.overall}
-			</text>
-		</svg>
-		<div class="overall-label">Overall</div>
+	<div class="overall-section">
+		<div class="dial-container">
+			<svg width="90" height="90" viewBox="0 0 90 90">
+				<!-- Track Circle -->
+				<circle cx="45" cy="45" r="38" fill="none" stroke="#1e2230" stroke-width="6" />
+				<!-- Progress Circle -->
+				<circle
+					cx="45" cy="45" r="38"
+					fill="none"
+					stroke={scoreColor(score.overall)}
+					stroke-width="6"
+					stroke-dasharray="238.76"
+					stroke-dashoffset={238.76 * (1 - Math.min(100, Math.max(0, score.overall)) / 100)}
+					stroke-linecap="round"
+					transform="rotate(-90 45 45)"
+					style="filter: drop-shadow(0 0 8px {scoreColor(score.overall)}40);"
+				/>
+				<text x="45" y="42" text-anchor="middle" dominant-baseline="central" fill="#f8fafc" font-size="22" font-weight="700" font-family="monospace">
+					{Math.round(score.overall)}%
+				</text>
+				<text x="45" y="58" text-anchor="middle" dominant-baseline="central" fill="#94a3b8" font-size="9" font-weight="600" letter-spacing="1">
+					OVERALL
+				</text>
+			</svg>
+		</div>
+		<div class="grade-badge" style="color: {scoreColor(score.overall)}; border-color: {scoreColor(score.overall)}40; background: {scoreColor(score.overall)}10;">
+			{scoreGrade(score.overall)}
+		</div>
 	</div>
 
-	<div class="sub-scores">
-		{#each Object.entries({ Timing: score.timing, Pitch: score.pitch, Rhythm: score.rhythm, Pacing: score.pacing }) as [label, val]}
-			<div class="sub-score">
-				<div class="sub-label">{label}</div>
-				<div class="sub-bar">
-      <div class="sub-fill" style="width: {val}%; background: {scoreColor(val)};"></div>
-      
+	<div class="metrics-grid">
+		{#each [
+			{ label: 'Timing', val: score.timing, desc: 'Phoneme sync' },
+			{ label: 'Pitch (F0)', val: score.pitch, desc: 'Intonation accuracy' },
+			{ label: 'Rhythm', val: score.rhythm, desc: 'Cadence & stress' },
+			{ label: 'Pacing', val: score.pacing, desc: 'Syllable velocity' }
+		] as metric}
+			<div class="metric-row">
+				<div class="metric-info">
+					<span class="metric-name">{metric.label}</span>
+					<span class="metric-val" style="color: {scoreColor(metric.val)};">{Math.round(metric.val)}%</span>
 				</div>
-				<div class="sub-val" style="color: {scoreColor(val)};">{val}</div>
+				<div class="metric-bar-bg">
+					<div
+						class="metric-bar-fill"
+						style="width: {Math.min(100, Math.max(0, metric.val))}%; background: {scoreColor(metric.val)}; box-shadow: 0 0 8px {scoreColor(metric.val)}50;"
+					></div>
+				</div>
 			</div>
 		{/each}
 	</div>
@@ -53,58 +73,70 @@
 
 <style>
 	.score-card {
-		background: #1a1a1a;
+		background: #11131a;
+		border: 1px solid #1e2029;
 		border-radius: 12px;
-		padding: 24px;
+		padding: 20px;
 		display: flex;
-		gap: 32px;
-		align-items: center;
+		flex-direction: column;
+		gap: 20px;
 	}
-	.overall {
-		text-align: center;
+	.overall-section {
+		display: flex;
+		align-items: center;
+		gap: 20px;
+		padding-bottom: 16px;
+		border-bottom: 1px solid #1e2029;
+	}
+	.dial-container {
 		flex-shrink: 0;
 	}
-	.overall-label {
-		color: #888;
-		font-size: 12px;
-		margin-top: 4px;
-		text-transform: uppercase;
+	.grade-badge {
+		font-size: 11px;
+		font-weight: 700;
 		letter-spacing: 1px;
+		padding: 6px 12px;
+		border-radius: 6px;
+		border: 1px solid;
+		text-transform: uppercase;
+		font-family: monospace;
 	}
-	.sub-scores {
-		flex: 1;
+	.metrics-grid {
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
 	}
-	.sub-score {
+	.metric-row {
 		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+	.metric-info {
+		display: flex;
+		justify-content: space-between;
 		align-items: center;
-		gap: 12px;
 	}
-	.sub-label {
-		width: 60px;
-		color: #ccc;
-		font-size: 13px;
-		font-weight: 500;
-		text-align: right;
+	.metric-name {
+		color: #94a3b8;
+		font-size: 12px;
+		font-weight: 600;
+		letter-spacing: 0.3px;
 	}
-	.sub-bar {
-		flex: 1;
-		height: 8px;
-		background: #333;
-		border-radius: 4px;
+	.metric-val {
+		font-size: 12px;
+		font-weight: 700;
+		font-family: monospace;
+	}
+	.metric-bar-bg {
+		height: 6px;
+		background: #1e2230;
+		border-radius: 3px;
 		overflow: hidden;
 	}
-	.sub-fill {
+	.metric-bar-fill {
 		height: 100%;
-		border-radius: 4px;
-		transition: width 0.5s ease;
-	}
-	.sub-val {
-		width: 36px;
-		font-size: 14px;
-		font-weight: 700;
-		text-align: right;
+		border-radius: 3px;
+		transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
 	}
 </style>
+
