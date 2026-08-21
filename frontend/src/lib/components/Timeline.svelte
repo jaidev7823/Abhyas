@@ -463,67 +463,68 @@
 				/>
 			{/if}
 
-			<!-- Staggered Word Flag Tags (Alternating 2 Lanes based on index) -->
+			<!-- Staggered Word Flag Tags (Anchored to word.end) -->
 			{#each reference.words as word, i}
-				{@const lane = i % 2}
-				{@const tagY = lane === 0 ? 8 : 32}
-				{@const tagHeight = 18}
-				{@const tagX = timeToX(word.start)}
-				{@const tagW = Math.max(34, word.word.length * 7.2 + 14)}
-				{@const isActive = currentTime >= word.start && currentTime <= word.end}
+    {@const lane = i % 2}
+    {@const tagY = lane === 0 ? 8 : 32}
+    {@const tagHeight = 18}
+    {@const tagEndAnchorX = timeToX(word.end)}
+    {@const tagW = Math.max(34, word.word.length * 7.2 + 14)}
+    {@const tagStartX = tagEndAnchorX - tagW}
+    {@const isActive = currentTime >= word.start && currentTime <= word.end}
 
-				<!-- Anchor tick line down to pitch area top -->
-				<line
-					x1={tagX}
-					y1={tagY + tagHeight}
-					x2={tagX}
-					y2={CONFIG.PITCH.top}
-					stroke={isActive ? '#38bdf8' : '#2a3248'}
-					stroke-width={isActive ? '1.5' : '1'}
-					stroke-dasharray={isActive ? '' : '2 2'}
-				/>
-				<circle
-					cx={tagX}
-					cy={CONFIG.PITCH.top}
-					r={isActive ? '3' : '2'}
-					fill={isActive ? '#38bdf8' : '#334155'}
-				/>
+    <!-- Anchor tick line down to pitch area top from word.end -->
+    <line
+        x1={tagEndAnchorX}
+        y1={tagY + tagHeight}
+        x2={tagEndAnchorX}
+        y2={CONFIG.PITCH.top}
+        stroke={isActive ? '#38bdf8' : '#2a3248'}
+        stroke-width={isActive ? '1.5' : '1'}
+        stroke-dasharray={isActive ? '' : '2 2'}
+    />
+    <circle
+        cx={tagEndAnchorX}
+        cy={CONFIG.PITCH.top}
+        r={isActive ? '3' : '2'}
+        fill={isActive ? '#38bdf8' : '#334155'}
+    />
 
-				<!-- Word Flag Tag Pill -->
-				<!-- svelte-ignore a11y_click_events_have_key_events -->
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
-				<g
-					class="word-tag"
-					class:active={isActive}
-					onclick={(e) => {
-						e.stopPropagation();
-						onSeek(word.start);
-					}}
-					style="cursor: pointer;"
-				>
-					<rect
-						x={tagX}
-						y={tagY}
-						width={tagW}
-						height={tagHeight}
-						rx="4"
-						fill={isActive ? '#38bdf8' : '#141824'}
-						stroke={isActive ? '#38bdf8' : '#242d40'}
-						stroke-width="1"
-						style={isActive ? 'filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));' : ''}
-					/>
-					<text
-						x={tagX + tagW / 2}
-						y={tagY + tagHeight / 2 + 1}
-						text-anchor="middle"
-						dominant-baseline="central"
-						fill={isActive ? '#090a0f' : '#cbd5e1'}
-						font-size="10.5"
-						font-weight={isActive ? '700' : '500'}
-					>
-						{word.word}
-					</text>
-				</g>
+    <!-- Word Flag Tag Pill -->
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <g
+        class="word-tag"
+        class:active={isActive}
+        onclick={(e) => {
+            e.stopPropagation();
+            onSeek(word.end);
+        }}
+        style="cursor: pointer;"
+    >
+        <rect
+            x={tagStartX}
+            y={tagY}
+            width={tagW}
+            height={tagHeight}
+            rx="4"
+            fill={isActive ? '#38bdf8' : '#141824'}
+            stroke={isActive ? '#38bdf8' : '#242d40'}
+            stroke-width="1"
+            style={isActive ? 'filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.5));' : ''}
+        />
+        <text
+            x={tagStartX + tagW / 2}
+            y={tagY + tagHeight / 2 + 1}
+            text-anchor="middle"
+            dominant-baseline="central"
+            fill={isActive ? '#090a0f' : '#cbd5e1'}
+            font-size="10.5"
+            font-weight={isActive ? '700' : '500'}
+        >
+            {word.word}
+        </text>
+    </g>
 			{/each}
 
 			<!-- Vertical Playhead Cursor & Real-Time Timestamp Badge -->
@@ -712,4 +713,3 @@
 		transform: translateY(-1px);
 	}
 </style>
-
