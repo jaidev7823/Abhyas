@@ -173,6 +173,8 @@
 
 	function clearAttempt() {
 		pause();
+		stopAttemptAudioPlayback();
+		attemptAudioBuffer = null;
 		recordedBlob = null;
 		if (recordedUrl) URL.revokeObjectURL(recordedUrl);
 		recordedUrl = null;
@@ -229,7 +231,62 @@
 		cleanupAudio();
 	}
 
+	// --- Attempt Web Audio Engine for Sample-Accurate Sync ---
+	let attemptAudioContext: AudioContext | null = null;
+	let attemptAudioBuffer = $state<AudioBuffer | null>(null);
+	let attemptSourceNode: AudioBufferSourceNode | null = null;
+	let attemptGainNode: GainNode | null = null;
+
+	function getAttemptAudioContext(): AudioContext {
+		if (!attemptAudioContext || attemptAudioContext.state === 'closed') {
+			const AudioContextCtor = window.AudioContext || (window as typeof window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+			attemptAudioContext = new AudioContextCtor();
+		}
+		if (attemptAudioContext.state === 'suspended') {
+			attemptAudioContext.resume().catch(() => {});
+		}
+		return attemptAudioContext;
+	}
+
+	function stopAttemptAudioPlayback() {
+		if (attemptSourceNode) {
+			try {
+				attemptSourceNode.onended = null;
+				attemptSourceNode.stop();
+				attemptSourceNode.disconnect();
+			} catch (_) {}
+			attemptSourceNode = null;
+		}
+	}
+
+	function startAttemptAudioPlayback(offset: number) {
+		stopAttemptAudioPlayback();
+		if (!attemptAudioBuffer || !recordedUrl) return;
+		const ctx = getAttemptAudioContext();
+		if (!attemptGainNode) {
+			attemptGainNode = ctx.createGain();
+			attemptGainNode.connect(ctx.destination);
+		}
+		attemptGainNode.gain.value = attemptMuted ? 0 : attemptVolume;
+
+		if (offset < attemptAudioBuffer.duration) {
+			const source = ctx.createBufferSource();
+			source.buffer = attemptAudioBuffer;
+			source.connect(attemptGainNode);
+			const safeOffset = Math.max(0, Math.min(attemptAudioBuffer.duration - 0.001, offset));
+			source.start(0, safeOffset);
+			attemptSourceNode = source;
+		}
+	}
+
 	function cleanupAudio() {
+		stopAttemptAudioPlayback();
+		if (attemptAudioContext) {
+			attemptAudioContext.close().catch(() => {});
+			attemptAudioContext = null;
+			attemptGainNode = null;
+		}
+		attemptAudioBuffer = null;
 		if (audioEl) {
 			audioEl.pause();
 			audioEl.src = '';
@@ -271,6 +328,7 @@
 	}
 
 	function getAttemptDuration() {
+		if (attemptAudioBuffer) return attemptAudioBuffer.duration;
 		const mediaDuration = attemptAudioEl?.duration;
 		if (Number.isFinite(mediaDuration ?? NaN)) return mediaDuration!;
 		return attemptReference?.duration ?? activeReference?.duration ?? 0;
@@ -301,7 +359,7 @@
 						videoEl.currentTime = videoTime;
 					}
 				}
-				if (attemptAudioEl && recordedUrl && Math.abs(attemptAudioEl.currentTime - currentTime) > 0.12) {
+				if (attemptAudioEl && !attemptAudioBuffer && recordedUrl && Math.abs(attemptAudioEl.currentTime - currentTime) > 0.12) {
 					attemptAudioEl.currentTime = currentTime;
 				}
 			}
@@ -318,19 +376,24 @@
 		}
 		audioEl.volume = masterVolume;
 		audioEl.muted = masterMuted;
-		if (attemptAudioEl) {
+
+		if (recordedUrl && attemptAudioBuffer) {
+			const ctx = getAttemptAudioContext();
+			if (ctx.state === 'suspended') {
+				await ctx.resume().catch(() => {});
+			}
+			startAttemptAudioPlayback(currentTime);
+		} else if (attemptAudioEl && recordedUrl) {
 			attemptAudioEl.volume = attemptVolume;
 			attemptAudioEl.muted = attemptMuted || !recordedUrl;
 			attemptAudioEl.currentTime = currentTime;
+			await attemptAudioEl.play().catch(() => {});
 		}
+
 		await audioEl.play();
 		if (videoEl) {
 			videoEl.currentTime = audioEl.currentTime;
 			await videoEl.play().catch(() => {});
-		}
-		if (attemptAudioEl && recordedUrl) {
-			attemptAudioEl.currentTime = currentTime;
-			await attemptAudioEl.play().catch(() => {});
 		}
 		isPlaying = true;
 		startPlaybackLoop();
@@ -339,6 +402,7 @@
 	function pause() {
 		if (audioEl) audioEl.pause();
 		if (videoEl) videoEl.pause();
+		stopAttemptAudioPlayback();
 		if (attemptAudioEl) attemptAudioEl.pause();
 		isPlaying = false;
 		if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
@@ -347,15 +411,20 @@
 	function seek(t: number) {
 		const duration = getPlaybackDuration();
 		const nextTime = Math.max(0, Math.min(duration, t));
+		currentTime = nextTime;
 		if (audioEl) {
 			audioEl.currentTime = practiceRange.start + nextTime;
-			currentTime = nextTime;
 		}
 		if (videoEl) {
 			videoEl.currentTime = practiceRange.start + nextTime;
 		}
 		if (attemptAudioEl) {
-			attemptAudioEl.currentTime = nextTime;
+			try {
+				attemptAudioEl.currentTime = nextTime;
+			} catch (_) {}
+		}
+		if (isPlaying && attemptAudioBuffer && recordedUrl) {
+			startAttemptAudioPlayback(nextTime);
 		}
 	}
 
@@ -395,6 +464,13 @@
 
 	function setAttemptVolume(value: number) {
 		attemptVolume = Math.max(0, Math.min(1, value));
+		if (attemptGainNode) {
+			attemptGainNode.gain.value = attemptMuted ? 0 : attemptVolume;
+		}
+		if (attemptVolume > 0 && attemptMuted) {
+			attemptMuted = false;
+			if (attemptGainNode) attemptGainNode.gain.value = attemptVolume;
+		}
 		if (attemptAudioEl) {
 			attemptAudioEl.volume = attemptVolume;
 			if (attemptVolume > 0 && attemptMuted) {
@@ -406,6 +482,9 @@
 
 	function toggleAttemptMute() {
 		attemptMuted = !attemptMuted;
+		if (attemptGainNode) {
+			attemptGainNode.gain.value = attemptMuted ? 0 : attemptVolume;
+		}
 		if (attemptAudioEl) attemptAudioEl.muted = attemptMuted;
 	}
 
@@ -523,7 +602,7 @@
 			recorder.ondataavailable = (e) => {
 				if (e.data.size > 0) chunks.push(e.data);
 			};
-			recorder.onstop = () => {
+			recorder.onstop = async () => {
 				const blob = new Blob(chunks, { type: activeRecorder.mimeType || recorderOptions.mimeType || 'audio/webm' });
 				recordedBlob = blob;
 				if (recordedUrl) URL.revokeObjectURL(recordedUrl);
@@ -535,6 +614,15 @@
 				}
 				stopLiveMeter();
 				isRecording = false;
+
+				// Decode array buffer for sample-accurate Web Audio playback
+				try {
+					const arrayBuffer = await blob.arrayBuffer();
+					const ctx = getAttemptAudioContext();
+					attemptAudioBuffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
+				} catch (e) {
+					console.error('Failed to decode attempt audio buffer:', e);
+				}
 			};
 			mediaRecorder = recorder;
 			isRecording = true;
