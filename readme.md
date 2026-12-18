@@ -59,7 +59,7 @@ abhyas/
 
 ### Tech Stack
 - **FastAPI** — REST API server
-- **faster-whisper** (large-v3) — transcription with word-level timestamps (CUDA, float16)
+- **Speech-to-text provider chain** — FreeModel → DeepInfra → Groq → Gemini → local Whisper server (OpenAI instead of local in prod), all OpenAI-compatible except Gemini
 - **librosa** — audio feature extraction (RMS, YIN pitch, change-point score)
 - **scipy** — median filtering, signal processing
 - **numpy** — array operations
@@ -102,15 +102,19 @@ DTW distances converted via `score = 100 * exp(-dist / 0.5)`, clipped to [0, 100
 - Model loads **lazily** (on first request), not on import — avoids CUDA OOM at startup
 - All temp files cleaned up in `finally` blocks
 - No matplotlib rendering server-side — clean JSON only
-- No silent CPU fallback — CUDA required
+- STT providers are tried in order until one returns word-level timestamps (`STT_PROVIDER_ORDER` overrides the chain)
 - Minimum pause region: 50ms
 
 ### How to Run
 ```bash
 cd backend
+cp .env.example .env   # fill in the provider keys you use
 source venv/bin/activate
 uvicorn app.main:app --host 0.0.0.0 --port 8001
 ```
+
+`.env` is loaded automatically. Providers without a key (or without a URL/model,
+for FreeModel) are skipped, and the next one in the chain is tried.
 
 ---
 
@@ -222,6 +226,6 @@ interface ScoreData {
 - No WebSockets (yet)
 - Single-page application only
 - Backend returns clean JSON (no embedded graphs)
-- CUDA required, no silent CPU fallback
+- Cloud STT first, local Whisper as the last dev fallback
 - Matplotlib removed from API flow
 - Gradio removed entirely

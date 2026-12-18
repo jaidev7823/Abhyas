@@ -1,7 +1,5 @@
-faster-whisper
 librosa
 numpy
-torch
 fastapi
 uvicorn
 python-multipart
@@ -9,4 +7,5 @@ scipy
 scikit-learn
 soundfile
 huggingface_hub
-
+httpx
+python-dotenv
