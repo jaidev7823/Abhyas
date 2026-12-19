@@ -10,6 +10,7 @@ review*/
 __init__.py
 __pycache__
 backend/temp/
+backend/data/
 backend/.env
 frontend/node_modules/
 frontend/.svelte-kit/

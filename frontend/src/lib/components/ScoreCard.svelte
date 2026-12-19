@@ -138,5 +138,15 @@
 		border-radius: 3px;
 		transition: width 0.6s cubic-bezier(0.16, 1, 0.3, 1);
 	}
+	@media (max-width: 640px) {
+		.score-card {
+			padding: 16px;
+			gap: 16px;
+		}
+		.overall-section {
+			gap: 14px;
+			padding-bottom: 12px;
+		}
+	}
 </style>
 

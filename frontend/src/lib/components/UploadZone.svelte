@@ -42,8 +42,8 @@
 			<line x1="12" y1="3" x2="12" y2="15" />
 		</svg>
 	</div>
-	<p class="upload-title">Drop Master Audio or Video Here</p>
-	<p class="upload-subtitle">or click to browse session files</p>
+	<p class="upload-title">Import Master Audio or Video</p>
+	<p class="upload-subtitle">Tap to browse or drop a file here</p>
 	<div class="format-tags">
 		<span>WAV</span>
 		<span>MP3</span>
@@ -122,6 +122,21 @@
 		padding: 3px 8px;
 		border-radius: 4px;
 		font-family: monospace;
+	}
+	@media (max-width: 640px) {
+		.upload-zone {
+			padding: 26px 16px;
+		}
+		.upload-icon-container {
+			width: 50px;
+			height: 50px;
+		}
+		.upload-title {
+			font-size: 14px;
+		}
+		.upload-subtitle {
+			font-size: 12px;
+		}
 	}
 </style>
 
