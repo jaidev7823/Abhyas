@@ -89,6 +89,8 @@ async def analyze_master(audio: UploadFile = File(...)):
         return {
             "words": transcription["words"],
             "sentences": transcription["sentences"],
+            "stt_provider": transcription.get("provider"),
+            "stt_model": transcription.get("model"),
             "times": features["times"],
             "rms": features["rms"],
             "pitch": features["pitch"],

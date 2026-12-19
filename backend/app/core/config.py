@@ -20,7 +20,9 @@ def _float(name: str, default: float) -> float:
 
 
 # --- Shared speech-to-text settings -----------------------------------------
-WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", "en").strip() or None
+# Empty = auto-detect the language. Do NOT set this to "en" for mixed
+# Hindi/English audio: Whisper then decodes everything as English.
+WHISPER_LANGUAGE = os.getenv("WHISPER_LANGUAGE", "").strip() or None
 # Timeout used for connecting (and for the short Gemini prompt request).
 STT_CONNECT_TIMEOUT = _float("WHISPER_TIMEOUT", 5.0)
 # Reading a transcription can take a while, so it gets its own budget.

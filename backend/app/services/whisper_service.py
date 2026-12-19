@@ -123,7 +123,8 @@ def _openai_compatible(name, url, api_key, model, audio_path, require_key=True):
             data=data,
             timeout=timeout,
         )
-    response.raise_for_status()
+    if response.is_error:
+        raise RuntimeError(f"{name} HTTP {response.status_code}: {response.text[:500]}")
     return _words_from_payload(response.json())
 
 
@@ -161,7 +162,10 @@ def _openai(audio_path):
 
 
 _GEMINI_PROMPT = (
-    "Transcribe the speech in this audio. Return ONLY a JSON object, no markdown, "
+    "Transcribe the speech in this audio exactly as spoken, verbatim. "
+    "The speaker may mix Hindi and English (Hinglish): do NOT translate. "
+    "Write Hindi words in Devanagari and English words as spoken. "
+    "Return ONLY a JSON object, no markdown, "
     'with the shape {"words": [{"word": "...", "start": 0.0, "end": 0.0}]} '
     "where start and end are seconds from the beginning of the audio. "
     "One entry per spoken word, in order. Do not invent words."
@@ -229,7 +233,18 @@ _PROVIDERS = {
 
 # --- Public API -------------------------------------------------------------
 
-def _transcribe_with_fallback(audio_path: str) -> list[dict]:
+def _provider_model(name: str) -> str:
+    return {
+        "freemodel": cfg.FREEMODEL_MODEL,
+        "deepinfra": cfg.DEEPINFRA_MODEL,
+        "groq": cfg.GROQ_MODEL,
+        "gemini": cfg.GEMINI_MODEL,
+        "local": cfg.WHISPER_MODEL,
+        "openai": cfg.OPENAI_MODEL,
+    }.get(name) or "-"
+
+
+def _transcribe_with_fallback(audio_path: str) -> tuple[str, str, list[dict]]:
     errors = []
     for name in cfg.STT_PROVIDER_ORDER:
         provider = _PROVIDERS.get(name)
@@ -251,8 +266,9 @@ def _transcribe_with_fallback(audio_path: str) -> list[dict]:
             errors.append(f"{name}: no words")
             continue
 
-        logger.info("STT provider %s succeeded (%d words)", name, len(words))
-        return words
+        model = _provider_model(name)
+        logger.info("STT provider %s (%s) succeeded: %d words", name, model, len(words))
+        return name, model, words
 
     raise STTError("all speech-to-text providers failed: " + "; ".join(errors))
 
@@ -294,11 +310,16 @@ def _group_sentences(words: list[dict]) -> list[dict]:
 def transcribe_audio(audio_path: str) -> dict:
     wav_path = _normalized_wav(audio_path)
     try:
-        words = _transcribe_with_fallback(wav_path)
+        provider, model, words = _transcribe_with_fallback(wav_path)
     finally:
         if wav_path != audio_path:
             os.unlink(wav_path)
-    return {"words": words, "sentences": _group_sentences(words)}
+    return {
+        "words": words,
+        "sentences": _group_sentences(words),
+        "provider": provider,
+        "model": model,
+    }
 
 
 def transcribe_words(audio_path: str) -> list[dict]:
