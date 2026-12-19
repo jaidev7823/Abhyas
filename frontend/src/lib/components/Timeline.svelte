@@ -7,6 +7,7 @@
 		comparisonReference?: ReferenceData | null;
 		currentTime: number;
 		isPlaying: boolean;
+		followMode?: 'scroll' | 'snap' | 'none';
 		onSeek: (t: number) => void;
 		onPlay?: () => void;
 		onPause?: () => void;
@@ -17,6 +18,7 @@
 		comparisonReference = null,
 		currentTime,
 		isPlaying,
+		followMode = 'scroll',
 		onSeek,
 		onPlay = () => {},
 		onPause = () => {},
@@ -251,23 +253,43 @@
 
 	// Re-enable auto-follow when playback starts
 	$effect(() => {
-		if (isPlaying && !wasPlaying) {
+		if (followMode !== 'none' && isPlaying && !wasPlaying) {
 			followPlayhead = true;
-			centerOnTime(currentTime);
+			if (followMode === 'snap') ensurePlayheadVisible(currentTime);
+			else centerOnTime(currentTime);
 		}
 		wasPlaying = isPlaying;
 	});
+
+	function ensurePlayheadVisible(t: number) {
+		if (!scrollerEl) return;
+		const x = timeToX(t);
+		const inView = x - scrollerEl.scrollLeft;
+		if (inView > viewportWidth * 0.8 || inView < viewportWidth * 0.12) {
+			setProgrammaticScroll(x - viewportWidth * 0.15);
+		}
+	}
 
 	// 3-phase follow during playback/seek when followPlayhead is active
 	// Phase 1 (start): cursor moves 0 -> center while scrollLeft stays 0
 	// Phase 2 (middle): cursor stays centered while timeline scrolls right-to-left
 	// Phase 3 (end): scrollLeft clamps at maxScroll and cursor moves center -> end
+	// snap mode: the view stays put and jumps one page whenever the cursor
+	// leaves the middle band, so movement happens in chunks instead of every frame.
 	$effect(() => {
 		const _x = cursorX;
 		const _vw = viewportWidth;
 		const _cw = contentWidth;
-		if (!scrollerEl || !followPlayhead) return;
-		if (isPlaying) {
+		if (!scrollerEl || !followPlayhead || followMode === 'none') return;
+		if (!isPlaying) return;
+		if (followMode === 'snap') {
+			const inView = _x - scrollerEl.scrollLeft;
+			if (inView > _vw * 0.8) {
+				setProgrammaticScroll(_x - _vw * 0.15);
+			} else if (inView < _vw * 0.12) {
+				setProgrammaticScroll(_x - _vw * 0.8);
+			}
+		} else {
 			setProgrammaticScroll(_x - _vw / 2);
 		}
 	});

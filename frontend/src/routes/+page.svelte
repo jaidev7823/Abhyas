@@ -13,6 +13,7 @@
 	} from '$lib/types';
 	import UploadZone from '$lib/components/UploadZone.svelte';
 	import Timeline from '$lib/components/Timeline.svelte';
+	import Teleprompter from '$lib/components/Teleprompter.svelte';
 	import ScoreCard from '$lib/components/ScoreCard.svelte';
 	import SessionHistory from '$lib/components/SessionHistory.svelte';
 	import AuthModal from '$lib/components/AuthModal.svelte';
@@ -46,6 +47,7 @@
 	let showMobileMixer = $state(false);
 	let mobileStageTab = $state<'stage' | 'cues'>('stage');
 	let showCaptions = $state(true);
+	let viewMode = $state<'scroll' | 'snap' | 'prompter'>('scroll');
 
 	let loading = $state(false);
 	let error = $state<string | null>(null);
@@ -162,6 +164,10 @@
 	);
 
 	let activeTrackTitle = $derived(sessionName ?? masterFile?.name ?? 'Untitled Session');
+
+	let timelineFollowMode = $derived<'scroll' | 'snap' | 'none'>(
+		isRecording ? 'none' : viewMode === 'snap' ? 'snap' : 'scroll'
+	);
 
 	// Karaoke Subtitle Derived Words
 	let currentSentenceWords = $derived.by(() => {
@@ -1717,15 +1723,47 @@
 				<!-- TIER 2: MIDDLE SHELF (PHONETIC VISUALIZER & TIMELINE COMPONENT) -->
 				<section class="middle-shelf-section">
 					{#if activeReference}
-						<Timeline
-							reference={activeReference}
-							comparisonReference={attemptReference}
-							{currentTime}
-							{isPlaying}
-							onSeek={seek}
-							onPlay={play}
-							onPause={pause}
-						/>
+						<div class="view-mode-switch" role="group" aria-label="Timeline view mode">
+							<button
+								type="button"
+								class:active={viewMode === 'scroll'}
+								onclick={() => (viewMode = 'scroll')}
+								title="Continuous scroll: playhead stays centered"
+							>
+								Scroll
+							</button>
+							<button
+								type="button"
+								class:active={viewMode === 'snap'}
+								onclick={() => (viewMode = 'snap')}
+								title="Page snap: view jumps only when the playhead leaves the middle band"
+							>
+								Snap
+							</button>
+							<button
+								type="button"
+								class:active={viewMode === 'prompter'}
+								onclick={() => (viewMode = 'prompter')}
+								title="Static teleprompter: big current word, no movement"
+							>
+								Prompter
+							</button>
+						</div>
+
+						{#if viewMode === 'prompter'}
+							<Teleprompter reference={activeReference} {currentTime} {liveMicLevel} />
+						{:else}
+							<Timeline
+								reference={activeReference}
+								comparisonReference={attemptReference}
+								{currentTime}
+								{isPlaying}
+								followMode={timelineFollowMode}
+								onSeek={seek}
+								onPlay={play}
+								onPause={pause}
+							/>
+						{/if}
 					{/if}
 				</section>
 
@@ -3040,7 +3078,37 @@
 	.middle-shelf-section {
 		display: flex;
 		flex-direction: column;
+		gap: 8px;
 		min-width: 0;
+	}
+
+	.view-mode-switch {
+		display: flex;
+		gap: 3px;
+		align-self: flex-end;
+		background: #11131a;
+		border: 1px solid #1e2029;
+		border-radius: 8px;
+		padding: 3px;
+	}
+
+	.view-mode-switch button {
+		background: none;
+		border: none;
+		color: #64748b;
+		font-size: 10.5px;
+		font-weight: 700;
+		letter-spacing: 0.5px;
+		padding: 5px 10px;
+		border-radius: 6px;
+		cursor: pointer;
+		font-family: monospace;
+		text-transform: uppercase;
+	}
+
+	.view-mode-switch button.active {
+		background: rgba(56, 189, 248, 0.16);
+		color: #38bdf8;
 	}
 
 	/* --- TIER 3: BOTTOM STUDIO DOCK --- */
